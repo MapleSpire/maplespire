@@ -7,6 +7,7 @@
       "update": "Aktualisieren",
       "reportTitle": "Dieses Thema melden",
       "byAuthor": "von {{author}}",
+      "publisher": "Veröffentlicht von #{{publisher}}",
       "theCommunity": "Die Gemeinschaft",
       "removeTitle": "Dieses Thema entfernen"
     },
@@ -22,7 +23,7 @@
       "loadingGallery": "Galerie wird geladen…",
       "serverOffline": "Der Galerie-Server ist offline.",
       "startItWith": "Starten mit…",
-      "noThemesYet": "Noch keine Themen veröffentlicht – versuchen Sie „Beispiel veröffentlichen“.",
+      "noThemesYet": "Noch keine Themen veröffentlicht.",
       "install": "Installieren",
       "installWithPrice": "Installieren · {{price}}",
       "needsNewerApp": "Eine neuere Version der App wird benötigt",

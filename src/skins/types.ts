@@ -193,6 +193,10 @@ export interface SkinConfig {
     status: { live: string; draft: string; down: string; unstable: string }
     tagColorMode: 'original' | 'theme'
     tagColors: string[]
+    /** Stable swatches for teams and technologies not listed by name. */
+    categoryColors?: string[]
+    /** A segmented inset marker in 2D. Older skins retain their edge stripe. */
+    indicator?: { span: number; inset: number; height: number; outline: string; reserveEnd?: number }
   }
   /**
    * Colors for the connection focus animation (drawn over a shape's connections

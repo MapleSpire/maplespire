@@ -7,6 +7,7 @@
       "update": "تحديث",
       "reportTitle": "الإبلاغ عن هذا السمة",
       "byAuthor": "بواسطة {{author}}",
+      "publisher": "نشره #{{publisher}}",
       "theCommunity": "المجتمع",
       "removeTitle": "إزالة هذا السمة"
     },
@@ -22,7 +23,7 @@
       "loadingGallery": "جاري تحميل المعرض…",
       "serverOffline": "خادم المعرض غير متصل.",
       "startItWith": "ابدأ به الآن",
-      "noThemesYet": "لم يتم نشر أي سمات بعد – جرب \"نشر عينة\".",
+      "noThemesYet": "لم يتم نشر أي سمات بعد.",
       "install": "تثبيت",
       "installWithPrice": "تثبيت · {{price}}",
       "needsNewerApp": "يتطلب تطبيقًا أحدث",

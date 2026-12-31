@@ -14,6 +14,8 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { clipGroupAccentToBox, clipObjectAccentToBox } from './objectBox'
+import { drawPerspectiveIndicator } from './perspectiveIndicator'
+import { getTheme } from '../../themes/registry'
 
 type RecordedCall = [string, ...number[]]
 
@@ -21,6 +23,9 @@ function recordingContext() {
   const calls: RecordedCall[] = []
   const record = (name: string) => (...args: number[]) => calls.push([name, ...args])
   const ctx = {
+    globalAlpha: 1,
+    setLineDash: vi.fn(),
+    stroke: record('stroke'),
     beginPath: record('beginPath'),
     moveTo: record('moveTo'),
     lineTo: record('lineTo'),
@@ -60,6 +65,36 @@ describe('clipObjectAccentToBox', () => {
       ['closePath'],
       ['clip'],
     ])
+  })
+})
+
+describe('perspective indicators', () => {
+  const box = { x: 10, y: 20, w: 200, h: 158, cornerRadius: 8 }
+
+  it('clips and strokes along the actual C4 drum, above its lower rim', () => {
+    const { ctx, calls } = recordingContext()
+    const bar = getTheme('c4')!.dark.bottomBar
+    clipObjectAccentToBox(ctx, { ...box, isStore: true }, 14)
+    drawPerspectiveIndicator(ctx, box, ['gold'], bar, 14)
+    const arcs = calls.filter(([name]) => name === 'ellipse')
+    expect(arcs).toHaveLength(4)
+    expect(arcs[0].slice(1, 5)).toEqual([110, 164, 100, 14])
+    const [, , cy, rx, ry, , start, end] = arcs[3]
+    expect(cy + ry + ctx.lineWidth / 2).toBe(178 - bar.indicator!.inset)
+    expect(rx * (Math.cos(end) - Math.cos(start))).toBeGreaterThan(100)
+    expect(ctx.strokeStyle).toBe('gold')
+  })
+
+  it('separates multiple accents on a flat plate and leaves its decoration clear', () => {
+    const { ctx, calls } = recordingContext()
+    const bar = getTheme('cyberpunk')!.dark.bottomBar
+    drawPerspectiveIndicator(ctx, box, ['gold', 'violet'], bar)
+    expect(calls.filter(([name]) => name === 'ellipse')).toHaveLength(0)
+    const lines = calls.filter(([name]) => name === 'lineTo')
+    expect(lines).toHaveLength(3)
+    expect(lines[1][1]).toBeLessThan(calls.filter(([name]) => name === 'moveTo')[2][1])
+    expect(lines[2][1]).toBeLessThan(box.x + box.w - bar.indicator!.reserveEnd!)
+    expect(ctx.strokeStyle).toBe('violet')
   })
 })
 

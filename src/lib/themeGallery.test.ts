@@ -35,8 +35,13 @@ function galleryTheme(over: Partial<GalleryTheme> = {}): GalleryTheme {
   return {
     id: ID, name: 'Neon', author: 'me', version: '1.0.0', sdkVersion: '1.0.0', code: 'CODE v1',
     baseConfig: { ...defaultSkin, id: ID, name: 'Neon', canvas: { bg: '#0B1220', grid: '#1E293B' } },
-    price: 0, installs: 0, createdAt: '', updatedAt: '', ...over,
+    revision: 1, publisher: '123456abcdef', price: 0, installs: 0, createdAt: '', updatedAt: '', ...over,
   }
+}
+
+function install(page: Awaited<ReturnType<typeof loadPage>>, theme: GalleryTheme) {
+  http.apiFetch.mockResolvedValueOnce(Response.json({ theme }))
+  return page.gallery.installGalleryTheme(theme)
 }
 
 async function loadPage() {
@@ -65,7 +70,7 @@ describe('installing a gallery theme', () => {
   it('survives a page reload: code, base look and selection', async () => {
     const first = await loadPage()
     await first.restoreCommunityThemes()
-    await first.gallery.installGalleryTheme(galleryTheme())
+    await install(first, galleryTheme())
     first.useSkinStore.getState().setDefaultSkin(ID)
     await settle()
 
@@ -83,12 +88,12 @@ describe('installing a gallery theme', () => {
   it('restores the updated version, and notifies the canvas of the update', async () => {
     const first = await loadPage()
     await first.restoreCommunityThemes()
-    await first.gallery.installGalleryTheme(galleryTheme())
+    await install(first, galleryTheme())
     first.useSkinStore.getState().setDefaultSkin(ID)
     const before = first.useSkinStore.getState().getResolvedSkin(undefined, 'light')
     const heard = vi.fn()
     first.useSkinStore.subscribe(heard)
-    await first.gallery.installGalleryTheme(galleryTheme({ version: '1.1.0', code: 'CODE v2' }))
+    await install(first, galleryTheme({ version: '1.1.0', code: 'CODE v2' }))
     expect(heard).toHaveBeenCalled()
     expect(first.useSkinStore.getState().getResolvedSkin(undefined, 'light')).not.toBe(before)
     await settle()
@@ -105,7 +110,7 @@ describe('installing a gallery theme', () => {
     expect(first.gallery.galleryOffer(future)).toBe('incompatible')
     await expect(first.gallery.installGalleryTheme(future)).rejects.toThrow(/sdk/i)
     expect(first.useSkinStore.getState().currency).toBe(5000)
-    await first.gallery.installGalleryTheme(galleryTheme())
+    await install(first, galleryTheme())
     first.useSkinStore.getState().setDefaultSkin(ID)
     const old = first.getCommunityTheme(ID)
     expect(first.gallery.galleryOffer(future)).toBe('incompatible')
@@ -113,7 +118,7 @@ describe('installing a gallery theme', () => {
     await expect(first.installCommunityTheme(first.gallery.galleryThemeToPlugin(future), future.baseConfig)).rejects.toThrow(/sdk/i)
     await expect(first.gallery.installGalleryTheme(future)).rejects.toThrow(/sdk/i)
     expect(first.getCommunityTheme(ID)).toBe(old)
-    expect(http.apiFetch).toHaveBeenCalledTimes(1)
+    expect(http.apiFetch).toHaveBeenCalledTimes(2)
     await settle()
     const second = await loadPage()
     await second.restoreCommunityThemes()
@@ -152,12 +157,41 @@ describe('installing a gallery theme', () => {
     expect(page.useSkinStore.getState().currency).toBe(5000)
   })
 
+  it('excludes unpublished rows and binds both counters to the displayed revision', async () => {
+    const page = await loadPage()
+    await page.restoreCommunityThemes()
+    const theme = galleryTheme({ revision: 7 })
+    http.apiFetch.mockResolvedValueOnce(Response.json({ themes: [theme, galleryTheme({ revision: 0 }), galleryTheme({ publisher: '' })] }))
+    expect(await page.gallery.fetchGalleryThemes()).toEqual([theme])
+    await install(page, theme)
+    await page.gallery.reportGalleryTheme(theme)
+    for (const action of ['install', 'report']) {
+      expect(http.apiFetch).toHaveBeenCalledWith(expect.stringContaining('/' + action), expect.objectContaining({
+        method: 'POST', body: JSON.stringify({ revision: 7 }),
+      }))
+    }
+  })
+
+  it('rechecks even a listing without assets and never charges for hidden or replaced content', async () => {
+    const page = await loadPage()
+    await page.restoreCommunityThemes()
+    const theme = galleryTheme({ price: 300 })
+    const changed = { ...theme, revision: 2 }
+    http.apiFetch.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    await expect(page.gallery.installGalleryTheme(theme)).rejects.toThrow(/unavailable/)
+    http.apiFetch.mockResolvedValueOnce(Response.json({ theme: changed }))
+    await expect(page.gallery.installGalleryTheme(theme)).rejects.toThrow(/changed/)
+    expect(page.useSkinStore.getState().currency).toBe(5000)
+    expect(page.getCommunityTheme(ID)).toBeUndefined()
+    expect(http.apiFetch).toHaveBeenCalledTimes(2)
+  })
+
   it('one unreadable theme does not take the others down', async () => {
     const other = 'community:me:other'
     const first = await loadPage()
     await first.restoreCommunityThemes()
-    await first.gallery.installGalleryTheme(galleryTheme())
-    await first.gallery.installGalleryTheme(galleryTheme({ id: other, baseConfig: { ...defaultSkin, id: other } }))
+    await install(first, galleryTheme())
+    await install(first, galleryTheme({ id: other, baseConfig: { ...defaultSkin, id: other } }))
     const { set } = await import('idb-keyval')
     await set(`maplespire-community-theme:${ID}`, { plugin: null })
     await settle()
@@ -173,14 +207,14 @@ describe('installing a gallery theme', () => {
   it('an update installed while the restore is reading wins over the stored copy', async () => {
     const first = await loadPage()
     await first.restoreCommunityThemes()
-    await first.gallery.installGalleryTheme(galleryTheme())
+    await install(first, galleryTheme())
     await settle()
 
     const second = await loadPage()
     await vi.waitFor(() => expect(second.useSkinStore.persist.hasHydrated()).toBe(true))
     const restoring = second.restoreCommunityThemes()
     await Promise.resolve() // the read is on its way, before the install writes
-    const installing = second.gallery.installGalleryTheme(galleryTheme({ version: '2.0.0' }))
+    const installing = install(second, galleryTheme({ version: '2.0.0' }))
     await Promise.all([restoring, installing])
     expect(second.getCommunityTheme(ID)?.meta.version).toBe('2.0.0')
   })
@@ -225,7 +259,7 @@ describe('installing a gallery theme', () => {
       if (String(key).startsWith('maplespire-community-theme:')) throw new Error('quota')
       return put.call(this, value, key)
     })
-    expect(await page.gallery.installGalleryTheme(galleryTheme())).toEqual({ kept: false })
+    expect(await install(page, galleryTheme())).toEqual({ kept: false })
     expect(page.getCommunityTheme(ID)).toBeDefined()
   })
 })
@@ -234,7 +268,7 @@ describe('removing a community theme', () => {
   it('takes away its code, its look and its stored copy, and stays gone after a reload', async () => {
     const page = await loadPage()
     await page.restoreCommunityThemes()
-    await page.gallery.installGalleryTheme(galleryTheme())
+    await install(page, galleryTheme())
     const store = page.useSkinStore
     store.getState().setDefaultSkin(ID)
     expect(store.getState().getResolvedSkin(ID, 'light').id).toBe(ID) // control
@@ -261,7 +295,7 @@ describe('removing a community theme', () => {
   it('wins over a restore that is still reading it', async () => {
     const first = await loadPage()
     await first.restoreCommunityThemes()
-    await first.gallery.installGalleryTheme(galleryTheme())
+    await install(first, galleryTheme())
     await settle()
 
     const second = await loadPage()
@@ -285,8 +319,8 @@ describe('removing a community theme', () => {
     const other = 'community:me:other'
     const page = await loadPage()
     await page.restoreCommunityThemes()
-    await page.gallery.installGalleryTheme(galleryTheme())
-    await page.gallery.installGalleryTheme(galleryTheme({ id: other, baseConfig: { ...defaultSkin, id: other } }))
+    await install(page, galleryTheme())
+    await install(page, galleryTheme({ id: other, baseConfig: { ...defaultSkin, id: other } }))
     await page.removeCommunityTheme(ID)
     await page.removeCommunityTheme(other)
     expect(page.useSkinStore.getState().ownedSkinIds).toEqual([ID, other])
@@ -299,7 +333,7 @@ describe('removing a community theme', () => {
     const model = builtinThemes.map((theme) => theme.light).find((look) => look.three?.board && look.three.floorBg)!
     const hostile = { ...model.three!.board, cards: 'x', cable: { jacket: 5 } }
     const baseConfig = { ...model, id: ID, three: { ...model.three, board: hostile } } as unknown as typeof model
-    await page.gallery.installGalleryTheme(galleryTheme({ baseConfig }))
+    await install(page, galleryTheme({ baseConfig }))
     const look = page.useSkinStore.getState().getResolvedSkin(ID, 'light')
     expect(look.three!.board).toBeUndefined()
     expect(look.three!.floorBg).toBe(model.three!.floorBg)

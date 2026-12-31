@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { contrastRatio, ensureContrast } from '../../lib/colorMath'
 import { neonColors } from '../../skins/neonColors'
 import type { BoardStyle3D } from '../boardStyle'
 
@@ -21,15 +22,25 @@ export interface DistrictLook {
   from: SkyTheme
   to: SkyTheme
   lettering: SkyTheme
+  fromDark: boolean
+  toDark: boolean
+  dark: boolean
 }
 
 /** A rebuild can arrive before the director's next frame, or while a
  * previous wave is still running. Only the lettering follows a queued pick. */
-export function districtLook(selected: SkyTheme, wave?: {
-  waving: boolean; theme: SkyTheme; previous: SkyTheme
+export function districtLook(selected: SkyTheme, dark: boolean, wave?: {
+  waving: boolean; theme: SkyTheme; previous: SkyTheme; evening: readonly [number, number]
 } | null): DistrictLook {
-  if (wave?.waving) return { from: wave.previous, to: wave.theme, lettering: selected }
-  return { from: wave?.theme ?? selected, to: selected, lettering: selected }
+  const lettering = { lettering: selected, dark }
+  if (wave?.waving) return {
+    ...lettering, from: wave.previous, to: wave.theme,
+    fromDark: !!wave.evening[0], toDark: !!wave.evening[1],
+  }
+  return {
+    ...lettering, from: wave?.theme ?? selected, to: selected,
+    fromDark: wave ? !!wave.evening[1] : dark, toDark: dark,
+  }
 }
 
 /** Mesh attributes and shader uniforms share these slots. Neither depends on
@@ -83,7 +94,7 @@ export const palettes = {
       grid: '#345565', street: '#060b13', stripe: neonColors.yellow, walk: '#304353',
       garden: '#152935', frame: '#375365', timber: '#eacf06', glass: '#061019',
       panes: '#00bfdd', sunlit: '#ffc014', white: '#d1fbff', lamp: '#d1fbff',
-      roof: '#24394a', api: neonColors.yellow, edge: '#0a1019', data: '#123b4c',
+      roof: neonColors.roof, api: neonColors.yellow, edge: '#0a1019', data: '#123b4c',
       metal: '#182b38', pulse: neonColors.cyan, leaf: '#007b89', pine: '#164453',
       maple: neonColors.red, gold: neonColors.yellow, guest: '#345565', beacon: '#ff0062',
     },
@@ -138,8 +149,23 @@ export function skyThemeKey(scenery: SkyTheme | undefined): SkyTheme {
   return scenery && Object.hasOwn(palettes, scenery) ? scenery : 'daylight'
 }
 
-export function skyPalette(scenery: SkyTheme | undefined) {
-  return palettes[skyThemeKey(scenery)]
+// One district ID and one set of meshes for both hours. Keep the dark label
+// plates and yellow hub while the ceramic façades catch the morning sun.
+const neonDay = {
+  ...palettes.neon,
+  groupInk: neonColors.ceramic.roof,
+  finishes: {
+    ...palettes.neon.finishes, ...neonColors.ceramic,
+    base: '#35617b', rim: '#e8f6ff', grid: '#6497aa', street: '#385b75',
+    stripe: '#fff536', walk: '#f0fbff', garden: '#89c7d4', frame: '#f4fcff',
+    timber: '#ffcc12', panes: '#00c7dd', sunlit: '#ffad39', edge: '#124567',
+    data: '#2e6780', metal: '#406583', pulse: '#00dce5', leaf: '#11adba',
+    pine: '#26798d', maple: '#ff376a',
+  },
+} as const satisfies SkyPalette
+
+export function skyPalette(scenery: SkyTheme | undefined, dark = true) {
+  return scenery === 'neon' && !dark ? neonDay : palettes[skyThemeKey(scenery)]
 }
 
 /** Numeric protocol for existing probes and tag styles. Never a palette offset. */
@@ -147,15 +173,29 @@ export function skyTheme(scenery: SkyTheme | undefined) {
   return skyPalette(scenery).id
 }
 
+/** Type badges and relationship labels share a finish and corner treatment. */
+const lettering = {
+  daylight: { paper: '#fff1d6', ink: '#58311e', radius: 8 },
+  atlas: { paper: '#e5f6ff', ink: '#062d60', radius: 4 },
+  neon: { paper: '#82fbff', ink: '#071926', radius: 2 },
+  retro: { paper: '#fff09b', ink: '#401a42', radius: 0 },
+  sketch: { paper: '#fff8dc', ink: '#482f29', radius: 3 },
+}
+
+export function labelPaint(theme: SkyTheme, dark: boolean) {
+  const { ink, paper, radius } = lettering[theme]
+  return dark ? { bg: ink, text: paper, radius } : { bg: paper, text: ink, radius }
+}
+
 /** Keep lettering paired with the roof finish when the accent inverts. */
 export function roofPaint(theme: SkyTheme, role: 'api' | 'guest' | 'roof', dark: boolean) {
-  const { finishes } = palettes[theme]
+  const { finishes } = skyPalette(theme, dark)
   const css = finishes[role]
-  const pale = theme === 'neon' ? role !== 'api' : theme === 'atlas' || role === 'api' || (role === 'guest' && dark)
+  const pale = contrastRatio(inks.light, css) > contrastRatio(inks.dark, css)
   const ink = pale ? inks.light : inks.dark
   return {
-    css, ink, quiet: pale ? inks.faint : inks.quiet,
+    css, ink, quiet: ensureContrast(pale ? inks.faint : inks.quiet, css),
     mark: pale || theme === 'neon' ? ink : finishes.timber,
-    chipMix: pale ? 0.18 : 0.1,
+    chip: labelPaint(theme, dark),
   }
 }

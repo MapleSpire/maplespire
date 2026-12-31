@@ -150,7 +150,7 @@ export class SkyWorld {
     this.renderer = renderer
     this.camera = camera
     this.tier = tier
-    this.look = districtLook(theme)
+    this.look = districtLook(theme, dark)
     this.dark = dark
     this.stage = createSkyStage(renderer, scene, camera, tier)
     this.alive = createAlive(this.stage.street)
@@ -169,6 +169,10 @@ export class SkyWorld {
   /** Signals of the connections: their light, and how far they have joined. */
   get signal(): { power: THREE.IUniform<number>; join: THREE.IUniform<number> } {
     return { power: this.alive.shared.uSignal, join: this.alive.shared.uJoin }
+  }
+
+  get boardScale(): number {
+    return this.board.scale
   }
 
   /** Build the district of a diagram. Two meshes whatever its size. */
@@ -190,7 +194,7 @@ export class SkyWorld {
     this.target = 0
 
     this.scene = scene
-    this.look = districtLook(theme, this.direction)
+    this.look = districtLook(theme, this.dark, this.direction)
     this.alive.wear(this.look, scene.paints)
 
     const grounds = this.lay(scene)
@@ -250,15 +254,21 @@ export class SkyWorld {
 
   /** Only the ground changes when a pack replaces the parks or the labels
    * move. Leave buildings, their hover state and the assembly clock intact. */
-  replant(names: readonly Plot[], planting: Pick<SkyScene, 'parks' | 'bare' | 'seed'>): boolean {
+  replant(
+    names: readonly Plot[],
+    planting: Pick<SkyScene, 'parks' | 'bare' | 'seed'>,
+    layout?: Pick<SkyScene, 'taken' | 'lines'>,
+  ): boolean {
     const scene = this.scene
     if (!scene) return false
     const { parks, bare, seed } = planting
+    // Keep the new exclusions even with parks off. A later pack change can
+    // bring them back without composing the district again.
+    this.scene = { ...scene, ...layout, names, ...planting }
     if (bare === scene.bare && parks === scene.parks &&
-        (!parks || (seed === scene.seed && JSON.stringify(names) === JSON.stringify(scene.names)))) return false
+        (!parks || (!layout && seed === scene.seed && JSON.stringify(names) === JSON.stringify(scene.names)))) return false
     // Reuse this board's cars and programs across a visit to the bare board.
     if (!bare && !this.traffic) this.addTraffic(scene.board)
-    this.scene = { ...scene, names, ...planting }
     return this.replaceGrounds(this.scene)
   }
 
@@ -386,10 +396,11 @@ export class SkyWorld {
     this.direction = d
     // A queued choice takes over here, with the sky. The common case has
     // already laid this pair during compose. A paused switch skips the wave.
-    if (d.started && this.scene && (this.look.to !== d.theme || (d.waving && this.look.from !== d.previous))) {
-      this.look = districtLook(selected, d)
+    if (this.scene && (d.started || this.look.dark !== this.dark)) {
+      const previous = this.look
+      this.look = districtLook(selected, this.dark, d)
       this.alive.wear(this.look, this.scene.paints)
-      this.replaceGrounds(this.scene)
+      if (previous.to !== this.look.to || previous.from !== this.look.from) this.replaceGrounds(this.scene)
     }
 
     let casting = d.waving || !landed || d.started

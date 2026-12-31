@@ -20,7 +20,10 @@ import { defaultSkin } from '../../themes/default/light'
 import type { GalleryTheme } from '../../lib/themeGallery'
 
 vi.mock('idb-keyval', () => ({ get: async () => undefined, set: async () => {}, del: async () => {} }))
-vi.mock('../../lib/api/http', () => ({ apiFetch: async () => new Response('{}') }))
+let detail: GalleryTheme
+vi.mock('../../lib/api/http', () => ({ apiFetch: async () => Response.json({ theme: detail }) }))
+const session = vi.hoisted(() => ({ user: { isPlatformAdmin: false }, config: { stage: 'on' }, impersonation: null as null | { by: string } }))
+vi.mock('../../stores/authStore', () => ({ useAuthStore: (select: (s: typeof session) => unknown) => select(session) }))
 // The card's preview runs a worker; only its button matters here.
 vi.mock('./CommunityCard', () => ({
   CommunityCard: ({ primaryLabel, primaryDisabled, onPrimary }: { primaryLabel: ReactNode; primaryDisabled?: boolean; onPrimary: () => void }) => (
@@ -37,7 +40,7 @@ function priced(id: string, bg = '#0B1220'): GalleryTheme {
   return {
     id, name: 'Neon', author: 'me', version: '1.0.0', sdkVersion: '1.0.0', code: 'x', price: 400,
     baseConfig: { ...defaultSkin, id, canvas: { ...defaultSkin.canvas, bg } },
-    installs: 0, createdAt: '', updatedAt: '',
+    revision: 1, publisher: '123456abcdef', installs: 0, createdAt: '', updatedAt: '',
   }
 }
 
@@ -57,9 +60,27 @@ afterEach(async () => {
 })
 
 async function clickInstall(theme: GalleryTheme) {
+  detail = theme
   await act(async () => root.render(<CommunityGallery themes={[theme]} status="ready" reload={() => {}} />))
   await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="primary"]')!.click())
 }
+
+it('shows publishing controls only to a platform administrator in an enforced, direct session', async () => {
+  async function buttons() {
+    await act(async () => root.render(<CommunityGallery themes={[]} status="ready" reload={() => {}} />))
+    return Array.from(host.querySelectorAll('button'), b => b.textContent)
+  }
+  expect(await buttons()).toEqual([])
+  session.user.isPlatformAdmin = true
+  expect(await buttons()).toEqual(['shop.communityGallery.publishSample', 'shop.communityGallery.createTheme'])
+  session.impersonation = { by: 'p' }
+  expect(await buttons()).toEqual([])
+  session.impersonation = null
+  session.config.stage = 'dual'
+  expect(await buttons()).toEqual([])
+  session.config.stage = 'on'
+  session.user.isPlatformAdmin = false
+})
 
 describe('paying for a gallery theme', () => {
   it('charges the first install (control)', async () => {

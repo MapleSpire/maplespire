@@ -52,10 +52,10 @@ const STEP_AWAY = 8
 const HEAVY = 3
 /** Part of its own words, and of those of a label it is on, that may be hidden where the
  * user put it: 2 px of a 12 px line is a sixth. */
-const STORED_SHARES = { own: 0.2, others: 0.2 }
+const STORED_SHARES = { own: 0.2, others: 0.2, allowGrazing: true }
 /** The same while the user is choosing: less, so what is chosen holds when something moves
  * a little, and nothing of the others, so none of them has to move. */
-const DROP_SHARES = { own: 0.1, others: 0.001 }
+const DROP_SHARES = { own: 0.1, others: 0.001, allowGrazing: false }
 
 export interface Vector { x: number; y: number }
 export interface Box { x: number; y: number; width: number; height: number }
@@ -74,8 +74,32 @@ export function protocolSize(label: string, pixel = false): LabelSize {
 /** `t` along the path, `offset` along its normal (the tangent turned 90°). */
 export interface LabelSpot { t: number; offset: number }
 
-export function labelSize(label: string, measure: (line: string) => number): LabelSize {
-  const lines = label.split('\n')
+/** A short horizontal connection has to share the gap with both endpoints.
+ * A diagonal or vertical one can use the room on either side of the path. */
+export function detailedLabelWidth(from: Vector, to: Vector): number {
+  const dx = Math.abs(to.x - from.x)
+  return Math.abs(to.y - from.y) < 32 ? Math.max(84, Math.min(200, Math.floor(dx) - 24)) : 200
+}
+
+export function labelSize(label: string, measure: (line: string) => number, maxWidth = Infinity): LabelSize {
+  const lines: string[] = []
+  const room = maxWidth - 2 * LABEL_PADDING_X
+  for (const row of label.split('\n')) {
+    if (!Number.isFinite(room) || measure(row) <= room) {
+      lines.push(row)
+      continue
+    }
+    // Break at spaces only. An explicit newline always starts a new row.
+    let line = ''
+    for (const word of row.split(' ')) {
+      const next = line ? line + ' ' + word : word
+      if (line && measure(next) > room) {
+        lines.push(line)
+        line = word
+      } else line = next
+    }
+    lines.push(line)
+  }
   let widest = 0
   for (const line of lines) widest = Math.max(widest, measure(line))
   return {
@@ -140,6 +164,8 @@ export function storedLabelSpot(conn: { labelPosition?: number; labelOffset?: nu
 
 export interface LabelItem {
   size: { width: number; height: number }
+  /** With a clearance, keep the entire painted label clear, including its border. */
+  gap?: number
   /** Drawn length of the line. */
   length: number
   pointAt: (t: number) => Vector
@@ -156,6 +182,11 @@ function textBox(box: Box): Box {
     width: box.width - 2 * LABEL_PADDING_X,
     height: box.height - 2 * LABEL_PADDING_Y,
   }
+}
+
+function reserve(box: Box, gap = 0): Box {
+  if (!gap) return box
+  return { x: box.x - gap, y: box.y - gap, width: box.width + 2 * gap, height: box.height + 2 * gap }
 }
 
 function overlapArea(a: Box, b: Box): number {
@@ -289,18 +320,27 @@ export class LabelPlacer {
     return spot
   }
 
-  private nearStored(item: LabelItem, stored: LabelSpot, may: { own: number; others: number }, rank?: string): LabelSpot {
+  private nearStored(item: LabelItem, stored: LabelSpot, may: typeof STORED_SHARES, rank?: string): LabelSpot {
     const tangent = item.tangentAt(stored.t)
     const settled = settleLabelOffset(stored.offset, item.size, tangent)
     const hidesLine = settled === 0 && Math.abs(stored.offset) >= 0.01 && !fitsOnLine(item.length, item.size, tangent)
     const asked = { t: stored.t, offset: settled }
-    const hidden = this.hiddenWords(this.boxAt(item, asked.t, asked.offset), rank)
-    if (!hidesLine && hidden.own <= may.own && hidden.others <= may.others) return asked
+    const box = this.boxAt(item, asked.t, asked.offset)
+    const footprint = item.gap ? (b: Box) => reserve(b, item.gap) : textBox
+    // Allow a saved single row to graze an edge after a slight move.
+    // During a drag, reserve the full box so the other labels stay put.
+    const shiftedRow = may.allowGrazing && (stored.t !== 0.5 || stored.offset !== 0)
+      && item.size.height <= LABEL_LINE_HEIGHT + LABEL_PADDING_Y * 2
+    if (!hidesLine && (!item.gap || shiftedRow)) {
+      const hidden = this.hiddenWords(box, rank)
+      if (hidden.own <= may.own && hidden.others <= may.others && !(item.gap && hidden.wordsTouch)) return asked
+    }
 
     // The nearest place that costs nothing, else the nearest of those that cost least.
     const from = labelCentre(item.pointAt(stored.t), tangent, stored.offset)
     let best = asked
-    let bestCost = hidesLine ? Infinity : this.cost(item, textBox(this.boxAt(item, asked.t, asked.offset)), rank)
+    let bestCost = hidesLine ? Infinity : this.cost(item, footprint(box), rank)
+    if (bestCost === 0) return asked
     let bestAway = 0
     for (const { ts, way } of outwards(stored.t, item.length)) {
       // Twice as far, since a curve does not go at the same pace all along.
@@ -309,13 +349,16 @@ export class LabelPlacer {
       for (const t of ts) {
         const [point, along] = [item.pointAt(t), item.tangentAt(t)]
         const beside = besideOffset(item.size, along)
-        const offsets = fitsOnLine(item.length, item.size, along) ? [0] : []
+        // A diagonal can cross the short dimension of a wide label. In
+        // detailed mode the tip and source are themselves reserved boxes.
+        const canSlide = item.gap && !hidesLine && settled === 0
+        const offsets = canSlide || fitsOnLine(item.length, item.size, along) ? [0] : []
         for (let d = beside; d === beside || d <= LABEL_OFFSET_LIMIT; d += STEP_AWAY) offsets.push(d, -d)
         for (const offset of offsets) {
           const centre = labelCentre(point, along, offset)
           // Rounded: the two sides of a line are as far, and the last digit is not the same in all browsers.
           const away = Math.round(Math.hypot(centre.x - from.x, centre.y - from.y) * 100) / 100
-          if (bestCost > SAME_COST || away < bestAway) spots.push({ t, offset, away, box: textBox(labelBox(centre, item.size)) })
+          if (bestCost > SAME_COST || away < bestAway) spots.push({ t, offset, away, box: footprint(labelBox(centre, item.size)) })
         }
       }
       if (spots.length === 0) continue
@@ -342,7 +385,8 @@ export class LabelPlacer {
     for (const { t, side } of fits ? ON_LINE_FIRST : BESIDE_FIRST) {
       const tangent = item.tangentAt(t)
       const offset = side * besideOffset(item.size, tangent)
-      const cost = this.cost(item, labelBox(labelCentre(item.pointAt(t), tangent, offset), item.size), rank)
+      const box = labelBox(labelCentre(item.pointAt(t), tangent, offset), item.size)
+      const cost = this.cost(item, reserve(box, item.gap), rank)
       if (cost < bestCost - SAME_COST) {
         best = { t, offset }
         bestCost = cost
@@ -383,18 +427,20 @@ export class LabelPlacer {
 
   /** The part of the words that would not show with a label in this box: its own, and
    * those of the label there that loses most. From 0 to 1, more if several things hide them. */
-  private hiddenWords(box: Box, rank?: string): { own: number; others: number } {
+  private hiddenWords(box: Box, rank?: string) {
     const words = textBox(box)
     const area = Math.max(1, words.width * words.height)
     let own = 0
     let others = 0
+    let wordsTouch = false
     for (const shape of this.shapesNear(words)) own += overlapArea(words, shape) / area
     for (const label of this.takenNear(box, rank)) {
       if (!label.words) continue
+      if (overlapArea(words, label.words) > 0) wordsTouch = true
       own += overlapArea(words, label.box) / area
       others = Math.max(others, overlapArea(box, label.words) / Math.max(1, label.words.width * label.words.height))
     }
-    return { own, others }
+    return { own, others, wordsTouch }
   }
 
   private boxAt(item: LabelItem, t: number, offset: number): Box {
@@ -407,15 +453,16 @@ export class LabelPlacer {
 }
 
 /** How far from its line a label of this size may reach. */
-function labelReach(size: { width: number; height: number }): { x: number; y: number } {
+function labelReach(size: { width: number; height: number }, gap = 0): { x: number; y: number } {
   // The farthest its centre may be, then half of its box.
   const away = Math.max(LABEL_OFFSET_LIMIT, Math.hypot(size.width, size.height) / 2 + CLEARANCE)
-  return { x: size.width / 2 + away, y: size.height / 2 + away }
+  return { x: size.width / 2 + away + gap, y: size.height / 2 + away + gap }
 }
 
 /** A connection as `DiagramLabels` needs it. */
 export interface LabelledLine {
   id: string
+  gap?: number
   /** Hidden, and shown for a while by a selection: its label goes after all the
    * others, which so do not make room for it. */
   late: boolean
@@ -446,7 +493,7 @@ const sameSegment = (a: StrokeSegment, b: StrokeSegment) =>
 
 /** Whether nothing that decides where the label goes differs. */
 function sameLine(a: LabelledLine, b: LabelledLine): boolean {
-  return a.size?.width === b.size?.width && a.size?.height === b.size?.height
+  return a.gap === b.gap && a.size?.width === b.size?.width && a.size?.height === b.size?.height
     && a.stored?.t === b.stored?.t && a.stored?.offset === b.stored?.offset
     && a.segments.length === b.segments.length && a.segments.every((s, i) => sameSegment(s, b.segments[i]))
     && sameBoxes(a.ends, b.ends) && sameBoxes(a.avoid, b.avoid)
@@ -503,7 +550,7 @@ export class DiagramLabels {
     const ranked = lines.map((line) => ({ line, rank: `${line.late ? 1 : 0}${line.stored ? 0 : 1}${line.id}` }))
     for (const { line, rank } of ranked.sort((a, b) => (a.rank < b.rank ? -1 : 1))) {
       if (line.size) {
-        const own = labelReach(line.size)
+        const own = labelReach(line.size, line.gap)
         reach.x = Math.max(reach.x, own.x)
         reach.y = Math.max(reach.y, own.y)
       }
@@ -558,16 +605,16 @@ export class DiagramLabels {
   }
 }
 
-function labelItem({ avoid, pointAt, tangentAt, segments }: LabelledLine, size: { width: number; height: number }): LabelItem {
-  return { size, avoid, pointAt, tangentAt, length: pathLength(segments) }
+function labelItem({ avoid, pointAt, tangentAt, segments, gap }: LabelledLine, size: { width: number; height: number }): LabelItem {
+  return { size, gap, avoid, pointAt, tangentAt, length: pathLength(segments) }
 }
 
 /** Everywhere the label of this line may go: a curve stays among its control points. */
-function labelArea({ segments, size }: LabelledLine): Box | null {
+function labelArea({ segments, size, gap }: LabelledLine): Box | null {
   if (!size || segments.length === 0) return null
   const xs = segments.flatMap((s) => [s.x0, s.cp1x, s.cp2x, s.x1])
   const ys = segments.flatMap((s) => [s.y0, s.cp1y, s.cp2y, s.y1])
-  const reach = labelReach(size)
+  const reach = labelReach(size, gap)
   const x = Math.min(...xs) - reach.x
   const y = Math.min(...ys) - reach.y
   return { x, y, width: Math.max(...xs) + reach.x - x, height: Math.max(...ys) + reach.y - y }

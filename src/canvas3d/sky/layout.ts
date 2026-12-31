@@ -65,36 +65,12 @@ export function boardFor(content: { cx: number; cz: number; width: number; heigh
   return { cx: content.cx, cz: content.cz, X, Z, street, scale: Math.max(X, Z) / 6.5 }
 }
 
-/** The shape every other one talks to wears the accent roof, like the API of
- * the site. Only when there is no doubt about which one it is. */
-export function hubOf(nodes: readonly string[], links: readonly { fromId: string; toId: string }[]): string | null {
-  if (nodes.length < 4) return null
-  const known = new Set(nodes), degree = new Map<string, Set<string>>()
-  for (const { fromId, toId } of links) {
-    if (fromId === toId || !known.has(fromId) || !known.has(toId)) continue
-    for (const [a, b] of [[fromId, toId], [toId, fromId]]) {
-      const peers = degree.get(a)
-      if (peers) peers.add(b)
-      else degree.set(a, new Set([b]))
-    }
-  }
-  let best: string | null = null, most = 2, tie = false
-  for (const [id, { size }] of degree) {
-    if (size > most) [best, most, tie] = [id, size, false]
-    else if (size === most) tie = true
-  }
-  return tie ? null : best
-}
-
-/** The opening shot of the site. Its lens of 36 degrees covers the box of the
- * model only, which stands below the middle of the page: across the whole
- * view that is about 52 degrees, with the board shifted down. The camera
- * stands 2.5 degrees higher here, since these roofs carry text to read. */
-export const SKY_VIEW: CameraLook = { polar: 66, azimuth: 45, fov: 52, shift: { x: 0, y: 0.1 } }
+/** A higher view exposes the type beneath each name, including the back row. */
+export const SKY_VIEW: CameraLook = { polar: 52, azimuth: 34, fov: 44, shift: { x: 0, y: 0.1 } }
 /** Part of the view height kept for the sky above the board. A large diagram
  * needs the room for its names. */
 export function skyHeadroom(shapes: number): number {
-  return 0.3 - 0.18 * Math.min(1, Math.max(0, (shapes - 12) / 48))
+  return 0.19 - 0.07 * Math.min(1, Math.max(0, (shapes - 12) / 48))
 }
 /** Height of the two rows of bars at the bottom of the view, in CSS pixels. */
 export const SKY_BARS = 122

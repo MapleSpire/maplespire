@@ -14,6 +14,7 @@
 
 import * as THREE from 'three'
 import type { ConnectionHighlightStyle } from '../types'
+import { motionTime, signalOpacity, signalPhase, TRAIL_COUNT, TRAIL_STEP, type ConnectionMotion } from '../themes/connectionMotion'
 import type { ResolvedConnectionAnimation } from '../skins/connectionAnimation'
 import { colorAlpha, contrastRatio, mixColors } from './palette'
 import { pathPoint, pathTangent, type PathGeometry } from './connectionPath'
@@ -183,6 +184,8 @@ function fxBand(
 }
 
 interface FlowContext {
+  motion?: ConnectionMotion
+  index?: number
   layer: THREE.Group
   style: ConnectionHighlightStyle
   dark: boolean
@@ -208,7 +211,7 @@ interface FlowContext {
  *                  with the 2D flicker
  */
 export function buildFlowEffect(
-  { layer, style, dark, blobTexture }: FlowContext,
+  { layer, style, dark, blobTexture, motion, index = 0 }: FlowContext,
   geom: PathGeometry,
   pts: { x: number; y: number }[],
   width: number,
@@ -234,7 +237,7 @@ export function buildFlowEffect(
       toneMapped: false,
       ...(blob ? { alphaMap: blobTexture() } : {}),
     })
-    const mesh = new THREE.Mesh(blob ? new THREE.PlaneGeometry(r * 2, r * 2) : new THREE.CircleGeometry(r, 24), mat)
+    const mesh = new THREE.Mesh(blob || motion?.steps ? new THREE.PlaneGeometry(r * 2, r * 2) : new THREE.CircleGeometry(r, 24), mat)
     mesh.rotation.x = -Math.PI / 2
     mesh.position.y = y
     return { mesh, mat }
@@ -296,7 +299,43 @@ export function buildFlowEffect(
 
   switch (style) {
     case 'traveling-dot': {
-      unit.tick = travelingDot(1500)
+      if (!motion) {
+        unit.tick = travelingDot(1500)
+        break
+      }
+      const dot = new THREE.Group()
+      dot.userData.flowSpark = true
+      unit.dot = dot
+      const r = motion.steps ? 4 : 5.6
+      const rim = disc(r + 1, motion.rim, 1, false, 0)
+      const core = disc(r, anim.color, 1, false, 0.1)
+      dot.add(rim.mesh, core.mesh)
+      const glint = motion.steps ? null : disc(1.7, '#fffac9', 1, false, 0.2)
+      if (glint) {
+        glint.mesh.position.set(-1, 0.2, -1)
+        dot.add(glint.mesh)
+      }
+      const tail = motion.trail ? makeStroke(layer, TRAIL_COUNT, anim.color, 1, 0.8, 0.75, false) : null
+      if (tail) tail.mesh.userData.flowSpark = true
+      layer.add(dot)
+      unit.tick = now => {
+        const phase = signalPhase(now / 1000, index, motion)
+        unit.lastT = phase
+        const p = pathPoint(geom, phase)
+        dot.position.set(p.x, 1, p.y)
+        const fade = signalOpacity(phase)
+        rim.mat.opacity = core.mat.opacity = fade
+        if (glint) glint.mat.opacity = fade
+        if (tail) {
+          tail.uAlpha.value = fade
+          tail.update((i, t, out) => {
+            const pos = pathPoint(geom, Math.max(0, phase - i * TRAIL_STEP))
+            out.x = pos.x
+            out.z = pos.y
+            out.hw = motion.glow * (1 - t)
+          })
+        }
+      }
       break
     }
 
@@ -356,12 +395,19 @@ export function buildFlowEffect(
     }
 
     case 'pulse': {
-      // 2D: four rings expanding as width 2→14 while fading, + bright center
+      // Three pulses travel along the printed line. Keep the expanding
+      // bands for skins that have no motion profile.
       const uHead: THREE.IUniform<number> = { value: 0 }
       fxBand(layer, pts, 28, anim, { uHead }, /* glsl */ `
         uniform float uHead;
         void main() {
           float av = abs(vV) * 14.0;
+          if (${motion ? 'true' : 'false'}) {
+            float wave = pow(max(0.0, cos((vT - uHead) * 18.84956)), 6.0);
+            float a = wave * (1.0 - smoothstep(2.0, 10.0, av));
+            gl_FragColor = vec4(mix(uBase, uTint, a), a);
+            return;
+          }
           float a = 0.0;
           for (int i = 0; i < 4; i++) {
             float rt = fract(uHead + float(i) * 0.25);
@@ -590,5 +636,9 @@ export function buildFlowEffect(
     }
   }
 
+  if (motion && style !== 'traveling-dot') {
+    const tick = unit.tick
+    unit.tick = now => tick(motionTime(now / 1000, style, motion) * 1000)
+  }
   return unit
 }

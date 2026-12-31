@@ -13,7 +13,8 @@
 // GNU Affero General Public License for more details.
 
 import { describe, expect, it } from 'vitest'
-import { alignDrag, boardFor, hubOf, skyHeadroom } from './layout'
+import { hubOf } from '../../lib/diagramHub'
+import { alignDrag, boardFor, skyHeadroom } from './layout'
 
 const link = (fromId: string, toId: string) => ({ fromId, toId })
 
@@ -54,8 +55,8 @@ describe('the board', () => {
   })
 
   it('gives the sky up for the names of a large diagram', () => {
-    expect(skyHeadroom(9)).toBeCloseTo(0.3)
-    expect(skyHeadroom(36)).toBeLessThan(0.3)
+    expect(skyHeadroom(9)).toBeCloseTo(0.19)
+    expect(skyHeadroom(36)).toBeLessThan(0.19)
     expect(skyHeadroom(500)).toBeCloseTo(0.12)
   })
 })

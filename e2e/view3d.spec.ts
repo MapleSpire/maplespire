@@ -276,7 +276,16 @@ test.describe('3D board', () => {
     expect(id, 'no card projects into the unobstructed canvas area').toBeTruthy()
     await page.mouse.move(from.x, from.y)
     await page.mouse.down()
+    const builds = await page.evaluate(() => window.__scene3d!.connLabelPerf().connBuilds)
     for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + (120 * i) / 8, from.y + (50 * i) / 8)
+    const held = await page.evaluate(id => ({
+      pos: window.__scene3d!.nodeWorldPos(id)!,
+      builds: window.__scene3d!.connLabelPerf().connBuilds,
+      saved: window.__modelStore!.getState().getCurrentDiagram()!.layouts3d?.[id],
+    }), id)
+    expect(Math.hypot(held.pos.x - before.x, held.pos.y - before.y)).toBeGreaterThan(30)
+    expect(held.saved).toBeUndefined()
+    expect(held.builds).toBe(builds)
     await page.mouse.up()
 
     // Drop-snap (USER BUG), refined by smart guides: on release each axis
@@ -425,6 +434,7 @@ test.describe('3D board', () => {
     await loginIfNeeded(page)
     await importStorefront(page)
 
+    await page.getByTestId('diagram-details-on-hover').click()
     // create the link through the dialog
     await page.getByRole('button', { name: /Partager|Share/ }).first().click()
     const dialog = page.locator('[role="dialog"]')
@@ -442,6 +452,21 @@ test.describe('3D board', () => {
       undefined,
       { timeout: 30000 },
     )
+
+    // Hover works from the read-only snapshot, with both panels open.
+    const point = await visitor.evaluate(() => {
+      const scene = window.__scene3d!
+      for (const box of scene.nodeScreenBoxes()) {
+        const x = box.x + box.w / 2, y = box.y + box.h * .4
+        if (document.elementFromPoint(x, y)?.tagName === 'CANVAS' && scene.pickAt(x, y)?.kind === 'object') return { x, y }
+      }
+    })
+    if (!point) throw new Error('No visible shared shape')
+    await visitor.mouse.move(point.x, point.y)
+    const card = visitor.getByTestId('diagram-hover-card')
+    await expect(card).toBeVisible()
+    const pill = await visitor.getByTestId('viewer-tool-pill').boundingBox()
+    expect((await card.boundingBox())!.y - pill!.y - pill!.height).toBeCloseTo(11, 0)
 
     // untick Allow-3D → the toggle disappears for visitors
     const allow3dSwitch = dialog.locator('div', { hasText: /Autoriser la vue 3D|Allow 3D/ }).getByRole('switch').last()
@@ -979,7 +1004,7 @@ test.describe('3D board', () => {
     // The style picker lives in the diagram-settings panel (visible when
     // nothing is selected) — per style: deselect → pick style → re-select →
     // the unit must carry that style AND its phase must advance.
-    const STYLES = ['strands', 'electric', 'pulse', 'lightning', 'neon-dash', 'gradient-flow', 'energy-beam', 'sparkle']
+    const STYLES = ['traveling-dot', 'strands', 'electric', 'pulse', 'lightning', 'neon-dash', 'gradient-flow', 'energy-beam', 'sparkle']
     for (const style of STYLES) {
       await page.mouse.click(bare!.x, bare!.y)
       await page.waitForFunction(() => window.__scene3d!.selectionIds().length === 0, undefined, { timeout: 5000 })
@@ -987,13 +1012,12 @@ test.describe('3D board', () => {
       await page.mouse.click(target!.pt.x, target!.pt.y)
       await page.waitForFunction((id) => window.__scene3d!.selectionIds().includes(id), target!.id, { timeout: 5000 })
       await page.waitForFunction((s) => window.__scene3d!.flowInfo().kinds[0] === s, style, { timeout: 5000 })
-      const p0 = await page.evaluate(() => window.__scene3d!.flowInfo().phase)
-      await page.waitForTimeout(350)
-      const p1 = await page.evaluate(() => window.__scene3d!.flowInfo().phase)
-      await page.waitForTimeout(200)
-      const p2 = await page.evaluate(() => window.__scene3d!.flowInfo().phase)
-      const progressed = Math.max(wrap(p0, p1), wrap(p0, p2), wrap(p1, p2))
-      expect(progressed, `${style} animates on the board`).toBeGreaterThan(0.03)
+      // Software WebGL can render only one frame in a short fixed interval.
+      const phase = () => page.evaluate(() => window.__scene3d!.flowInfo().phase)
+      const start = await phase()
+      await expect.poll(async () => wrap(start, await phase()), {
+        message: `${style} animates on the board`, timeout: 5000,
+      }).toBeGreaterThan(0.03)
     }
 
     // 'none' kills the effect entirely
@@ -1014,6 +1038,7 @@ test.describe('3D board', () => {
   test('shape faces keep the base fonts, sizes and tech badges at the default framing (USER REGRESSION)', async ({ page }) => {
     await loginIfNeeded(page)
     await importStorefront(page)
+    await pinUnlitSkin(page) // base pose, flat cards and standee tags
     await enter3d(page)
     await page.waitForFunction(() => window.__scene3d!.techIcons().length >= 2, undefined, { timeout: 10000 })
     await page.waitForTimeout(300) // the settle-edge LOD pass
@@ -1024,6 +1049,7 @@ test.describe('3D board', () => {
     expect(pose.at.distance / pose.base.distance, 'enter lands on the base design pose').toBeCloseTo(1, 1)
     const faces = await page.evaluate(() => window.__scene3d!.nodeFaces())
     expect(faces.length).toBe(await page.evaluate(() => window.__scene3d!.nodeCount()))
+    expect(faces.every(f => f.typeVisible)).toBe(true)
     const cards = faces.filter((f) => f.kind === 'card')
     const drums = faces.filter((f) => f.kind === 'store')
     expect(cards.length, 'the storefront board has cards').toBeGreaterThanOrEqual(3)
@@ -1088,7 +1114,9 @@ test.describe('3D board', () => {
     expect(byRole.typeBadge.z - descriptionBottom).toBeGreaterThanOrEqual(4.5)
     expect(byRole.typeBadgeText.text).toMatch(/^(Person|System|App|Component)$/)
 
-    // grid: the REAL chrome button must drive the board's dots both ways
+    // Studio uses painted streets and grid lines. Check the dot grid
+    // on the flat board that draws it, after verifying Studio's labels.
+    await pinUnlitSkin(page)
     expect(await page.evaluate(() => window.__scene3d!.gridInfo())).toEqual({ showGrid: true, dotsVisible: true })
     await page.locator('[data-testid="toggle-grid"]').click()
     await page.waitForFunction(() => {
@@ -1156,7 +1184,15 @@ test.describe('3D board', () => {
       groupId,
     )
     const vp = page.viewportSize()!
+    // A captured axis stays on its guide even when it lies between grid lines.
+    const dropAnchor = (id: string) => page.evaluate(id => {
+      const scene = window.__scene3d!
+      const { x, y } = scene.nodeWorldPos(id)!
+      const { snapped } = scene.smartGuideInfo()
+      return { x: snapped.x ? x : Math.round(x / 10) * 10, y: snapped.y ? y : Math.round(y / 10) * 10 }
+    }, id)
     let dragged = ''
+    let expectedDrop = { x: 0, y: 0 }
     for (const id of memberIds) {
       const p = await page.evaluate((id) => window.__scene3d!.nodeWorldPos(id), id)
       if (!p) continue
@@ -1166,21 +1202,16 @@ test.describe('3D board', () => {
         await page.mouse.move(pt.x, pt.y)
         await page.mouse.down()
         for (let i = 1; i <= 8; i++) await page.mouse.move(pt.x + (170 * i) / 8, pt.y - (70 * i) / 8)
+        expectedDrop = await dropAnchor(id)
+        expect(Math.hypot(expectedDrop.x - p.x, expectedDrop.y - p.y)).toBeGreaterThan(30)
         await page.mouse.up()
         break
       }
     }
     expect(dragged, 'no group member projects into the unobstructed canvas area').toBeTruthy()
-    await page.waitForFunction(
-      (id) => {
-        const p = window.__scene3d!.nodeWorldPos(id)
-        if (!p) return false
-        const on = (v: number) => Math.abs(v / 10 - Math.round(v / 10)) < 1e-6
-        return on(p.x) && on(p.y)
-      },
-      dragged,
-      { timeout: 5000 },
-    )
+    await expect.poll(() => page.evaluate(id => window.__scene3d!.nodeWorldPos(id), dragged)).toEqual(expectedDrop)
+    await expect.poll(() => page.evaluate(id =>
+      window.__modelStore!.getState().getCurrentDiagram()!.layouts3d?.[id]?.position, dragged)).toEqual(expectedDrop)
     const afterMemberDrag = await page.evaluate(
       (gid) => window.__scene3d!.groupInfo().find((g) => g.id === gid)!,
       groupId,
@@ -1191,7 +1222,7 @@ test.describe('3D board', () => {
 
     // ── platform drag (USER BUG: members stayed behind): grabbing the plate
     //    carries every member by ONE delta, snapped once on release so the
-    //    anchor member lands on the half-grid and the others keep their
+    //    anchor member lands on the guide or grid and the others keep their
     //    offsets from it (the 2D group-drag contract; snapping each member on
     //    its own moved them by different amounts — groupPlatform.ts)
     const starts: [string, { x: number; y: number }][] = []
@@ -1203,25 +1234,29 @@ test.describe('3D board', () => {
     expect(pt2, 'platform not clickable after the re-hug').toBeTruthy()
     await page.mouse.move(pt2!.x, pt2!.y)
     await page.mouse.down()
+    const groupState = () => page.evaluate(() => ({
+      builds: window.__scene3d!.connLabelPerf().connBuilds,
+      saved: window.__modelStore!.getState().getCurrentDiagram()!.layouts3d,
+    }))
+    const resting = await groupState()
     for (let i = 1; i <= 8; i++) await page.mouse.move(pt2!.x - (120 * i) / 8, pt2!.y + (55 * i) / 8)
+    expect(await groupState()).toEqual(resting)
+    const anchor = await dropAnchor(starts[0][0])
+    const dx = anchor.x - starts[0][1].x
+    const dy = anchor.y - starts[0][1].y
+    expect(Math.hypot(dx, dy)).toBeGreaterThan(30)
     await page.mouse.up()
-    // every member landed: displaced, all by the same delta, and the anchor
-    // clipped to the dot lattice
-    await page.waitForFunction(
-      (starts) => {
-        const on = (v: number) => Math.abs(v / 10 - Math.round(v / 10)) < 1e-6
-        const now = starts.map(([id]) => window.__scene3d!.nodeWorldPos(id))
-        if (now.some((p) => !p)) return false
-        const d0 = { dx: now[0]!.x - starts[0][1].x, dy: now[0]!.y - starts[0][1].y }
-        return starts.every(([, s0], i) => {
-          const p = now[i]!
-          return Math.hypot(p.x - s0.x, p.y - s0.y) > 30
-            && Math.abs(p.x - s0.x - d0.dx) < 1e-6 && Math.abs(p.y - s0.y - d0.dy) < 1e-6
-        }) && now.some((p) => on(p!.x) && on(p!.y))
-      },
-      starts,
-      { timeout: 5000 },
-    )
+    // Verify the common translation in both the scene and the stored layer.
+    const landed = await page.evaluate(ids => {
+      const layouts = window.__modelStore!.getState().getCurrentDiagram()!.layouts3d!
+      return ids.map(id => [window.__scene3d!.nodeWorldPos(id)!, layouts[id].position])
+    }, memberIds)
+    starts.forEach(([, start], i) => {
+      for (const pos of landed[i]) {
+        expect(pos.x).toBeCloseTo(start.x + dx, 6)
+        expect(pos.y).toBeCloseTo(start.y + dy, 6)
+      }
+    })
     // and the platform followed its members
     const final = await page.evaluate((gid) => window.__scene3d!.groupInfo().find((g) => g.id === gid)!, groupId)
     expect(final.builtRect).toEqual(final.rect)

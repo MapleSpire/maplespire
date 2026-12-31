@@ -57,14 +57,29 @@ function object(id: string, extra: Partial<C4Object> = {}): C4Object {
 
 const drawImage = vi.fn()
 const fillText = vi.fn()
+const addColorStop = vi.fn()
+
+class DrawingPath {
+  static paths: DrawingPath[] = []
+  constructor() { DrawingPath.paths.push(this) }
+  roundRect() {}
+  bezierCurveTo() {}
+  quadraticCurveTo() {}
+  moveTo = vi.fn()
+  lineTo = vi.fn()
+  ellipse = vi.fn()
+  closePath = vi.fn()
+}
 
 function context(): CanvasRenderingContext2D {
   const functions = new Map<PropertyKey, ReturnType<typeof vi.fn>>()
   return new Proxy({} as CanvasRenderingContext2D, {
     get(_target, key) {
       if (key === 'canvas') return { width: 160, height: 160 }
-      if (key === 'measureText') return (text: string) => ({ width: text.length * 6 })
-      if (key === 'createLinearGradient') return () => ({ addColorStop: vi.fn() })
+      if (key === 'measureText') return (text: string) => ({
+        width: text.length * 6, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2,
+      })
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop })
       if (key === 'getTransform') return () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 })
       if (key === 'drawImage') return drawImage
       if (key === 'fillText') return fillText
@@ -116,6 +131,8 @@ beforeEach(() => {
   resetIconCatalogForTests()
   drawImage.mockClear()
   fillText.mockClear()
+  addColorStop.mockClear()
+  DrawingPath.paths = []
   FakeImage.created = []
   vi.stubGlobal('Image', FakeImage)
   vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
@@ -180,9 +197,9 @@ describe('pinned local theme icons', () => {
     engine.setSkin(getTheme('studio')!.light)
     try {
       render()
-      // Studio uses light lettering on its orange API even in a light app.
+      // Every Studio application uses the same light plate in a light app.
       const node = getIconByName('Node.js')!
-      const image = FakeImage.created.find((img) => img.src === (node.iconDark ?? node.iconLight))
+      const image = FakeImage.created.find((img) => img.src === node.iconLight)
       expect(image).toBeDefined()
       image!.load()
       drawImage.mockClear()
@@ -194,7 +211,8 @@ describe('pinned local theme icons', () => {
       const type = fillText.mock.calls.find(([label]) => label === 'App')
       expect(type).toBeDefined()
       expect(x + width).toBeLessThan(type![1])
-      expect(y + height / 2).toBeCloseTo(type![2])
+      // diagramText uses the alphabetic baseline, 3px below the optical centre in this context.
+      expect(y + height / 2).toBeCloseTo(type![2] - 3)
       expect(fillText.mock.calls.map(([label]) => label).join(' ')).not.toMatch(/Node| · /)
     } finally {
       engine.destroy()
@@ -202,7 +220,7 @@ describe('pinned local theme icons', () => {
   })
 
   it('fits the pinned storage illustration between the cylinder lid and the title', () => {
-    vi.stubGlobal('Path2D', class Path2D { roundRect() { noop() } })
+    vi.stubGlobal('Path2D', DrawingPath)
     const pack = getThemeIconPacks().find(({ id }) => id === 'c4')!
     const db = pack.icons.find(({ glyph }) => glyph === 'sql')!
     const theme = getTheme(pack.id)!
@@ -220,7 +238,9 @@ describe('pinned local theme icons', () => {
       expect(glyph).toBe('sql')
       expect(size).toBeGreaterThan(36)
       expect(x).toBe(94)
-      expect(y - size / 2).toBeGreaterThanOrEqual(15)
+      const lid = DrawingPath.paths.find(p => p.ellipse.mock.calls.length === 2)!
+      const [, cy, , ry] = lid.ellipse.mock.calls[0]
+      expect(y - size / 2).toBeGreaterThan(cy + ry)
       expect(y + size / 2).toBeLessThan(engine.getObjectTextBounds(obj.id)!.title.y)
     } finally {
       draw.mockRestore()
@@ -264,6 +284,139 @@ describe('pinned local theme icons', () => {
       expect(url).toHaveBeenCalledTimes(2)
     } finally {
       url.mockRestore()
+    }
+  })
+})
+
+describe('illustrated card positions', () => {
+  it.each(['studio', 'cyberpunk', 'graffiti', 'eightbit', 'c4'])('keeps the same system layout with a pinned logo in %s', id => {
+    vi.stubGlobal('Path2D', DrawingPath)
+    const obj = object('web', { type: 'system', name: 'SharePoint', shortDescription: 'Documents', size: { width: 200, height: 150 } })
+    const logo = selectGenericShapeIcon({}, { name: 'React', iconLightPath: REACT_LIGHT, iconDarkPath: REACT_DARK })
+    const { engine, render } = engineWith([])
+    engine.setShowScenery(false)
+    engine.setSkin(getTheme(id)!.dark)
+    try {
+      for (const compact of [true, false]) {
+        engine.setData([obj], [], [], [], [], new Set(), compact)
+        render()
+        const before = engine.getObjectTextBounds(obj.id)!
+        engine.setData([{ ...obj, ...logo }], [], [], [], [], new Set(), compact)
+        render()
+        const image = FakeImage.created.find(img => img.src === REACT_DARK || img.src === REACT_LIGHT)!
+        image.load()
+        drawImage.mockClear()
+        render()
+        expect(engine.getObjectTextBounds(obj.id)).toEqual(before)
+        const [, x, y, width, height] = drawImage.mock.calls[0]
+        expect(x + width / 2).toBeCloseTo(100)
+        expect(y).toBeGreaterThan(0)
+        expect(y + height).toBeLessThan(before.title.y)
+      }
+    } finally {
+      engine.destroy()
+    }
+  })
+})
+
+describe('C4 Model illustrated cards', () => {
+  beforeEach(() => { vi.stubGlobal('Path2D', DrawingPath) })
+  const theme = getTheme('c4')!
+  const logo = selectGenericShapeIcon({}, { name: 'React', iconLightPath: REACT_LIGHT, iconDarkPath: REACT_DARK })
+
+  it('keeps the prototype summary size and closing bracket when long text is truncated', () => {
+    const obj = object('orders', { type: 'store', size: { width: 200, height: 158 },
+      shortDescription: 'Indexe les demandes de permis et les documents déposés',
+      technologyUsages: seededTechnologyUsages('orders', ['A very long technology name used for storage']),
+    })
+    const { engine, render } = engineWith([obj])
+    engine.setShowScenery(false)
+    engine.setSkin(theme.dark)
+    try {
+      render()
+      const labels = fillText.mock.calls.map(([label]) => label)
+      expect(labels.some(text => /^\[.+…\]$/.test(text))).toBe(true)
+      expect(labels.some(text => /^Indexe.*…$/.test(text))).toBe(true)
+      expect(engine.getObjectTextBounds(obj.id)!.description!.fontSize).toBeCloseTo(13.55)
+    } finally {
+      engine.destroy()
+    }
+  })
+
+  it.each(['system', 'store', 'app', 'component', 'actor'] as const)(
+    'keeps the type above the separator and the editable description below it (%s)', (type) => {
+      const obj = object('vis', { type, name: 'Orders', size: { width: 160, height: 100 }, shortDescription: 'Summary' })
+      const { engine, render } = engineWith([])
+      engine.setShowScenery(false)
+      try {
+        for (const skin of [theme.dark, theme.light]) {
+          engine.setSkin(skin)
+          for (const scope of ['internal', 'external'] as const) {
+            for (const pin of [{}, logo]) {
+              engine.setData([{ ...obj, scope, ...pin }], [], [], [], [], new Set(), true)
+              DrawingPath.paths = []
+              fillText.mockClear()
+              addColorStop.mockClear()
+              render()
+              const { title, description } = engine.getObjectTextBounds(obj.id)!
+              const labels = fillText.mock.calls.map(([text]) => text)
+              const badge = fillText.mock.calls.find(([text]) => /^\[.+\]$/.test(text))!
+              const rule = DrawingPath.paths.find(path => path.lineTo.mock.calls.length === 1
+                && path.moveTo.mock.calls[0]?.[1] === path.lineTo.mock.calls[0][1])
+              expect(rule, labels.join(' ')).toBeDefined()
+              const ruleY = rule!.moveTo.mock.calls[0][1]
+              expect(labels.indexOf(badge[0])).toBeLessThan(labels.indexOf('Summary'))
+              expect(title.y + title.height).toBeLessThan(badge[2] - 3)
+              expect(badge[2] - 3).toBeLessThanOrEqual(ruleY - 6)
+              expect(description!.y).toBeGreaterThanOrEqual(ruleY + 3)
+              expect(engine.objectTextBandAt(obj.id, 80, description!.y + 1)).toBe('description')
+              if (type === 'system') {
+                expect(addColorStop).toHaveBeenCalledWith(0, '#145a9f')
+                expect(addColorStop).toHaveBeenCalledWith(1, '#084688')
+              }
+              if (type === 'app') {
+                expect(addColorStop).toHaveBeenCalledWith(0, '#2580d2')
+                expect(addColorStop).toHaveBeenCalledWith(1, '#126cbb')
+              }
+              if (type === 'store') {
+                expect(DrawingPath.paths.filter(path => path.ellipse.mock.calls.length)).toHaveLength(3)
+              }
+            }
+          }
+        }
+      } finally {
+        engine.destroy()
+      }
+    },
+  )
+
+  it.each([[160, 100], [200, 158]])('positions both actions below the drawn %d × %d lid, above the title', (width, height) => {
+    const obj = object('db', { type: 'store', size: { width, height }, links: [{ url: 'https://example.com', label: 'Docs' }] })
+    const { engine, render } = engineWith([obj])
+    engine.setShowScenery(false)
+    engine.setSkin(theme.dark)
+    engine.setRelatedDiagramObjectIds(new Set([obj.id]))
+    const inside = engine as unknown as {
+      renderExpandIcon: (ctx: CanvasRenderingContext2D, x: number, y: number) => void
+      renderLinkIcon: (ctx: CanvasRenderingContext2D, x: number, y: number) => void
+      isClickOnExpandIndicator: (obj: C4Object, x: number, y: number) => boolean
+      isClickOnLinkIndicator: (obj: C4Object, x: number, y: number) => boolean
+    }
+    const expand = vi.spyOn(inside, 'renderExpandIcon')
+    const link = vi.spyOn(inside, 'renderLinkIcon')
+    try {
+      render()
+      const body = DrawingPath.paths.find(p => p.ellipse.mock.calls.length === 2)!
+      const [, cy, , ry] = body.ellipse.mock.calls[0]
+      const [, x, y] = expand.mock.calls[0]
+      const [, lx, ly] = link.mock.calls[0]
+      expect(ly).toBe(y)
+      expect(y - 5).toBeGreaterThanOrEqual(cy + ry)
+      expect(y + 5).toBeLessThan(engine.getObjectTextBounds(obj.id)!.title.y)
+      expect(inside.isClickOnExpandIndicator(obj, x, y)).toBe(true)
+      expect(inside.isClickOnLinkIndicator(obj, lx, ly)).toBe(true)
+    } finally {
+      engine.destroy()
     }
   })
 })

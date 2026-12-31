@@ -12,12 +12,17 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { type Picture, type CardIllustration } from '../illustration'
+import { type Glyph, type CardIllustration } from '../illustration'
 import { retro } from './scene'
 import { type Ctx, box, line } from '../ink'
 
-const pixelColors = { web: '#4e95ff', mobile: '#ab7aff', api: '#fd663e', sql: '#31c6a2', worker: '#ffbc3f' }
-const secondary = { web: '#a3d4ff', mobile: '#e7beff', api: '#ffb55f', sql: '#89f3c9', worker: '#ffe58a' }
+const blue = ['#4e95ff', '#a3d4ff'], violet = ['#ab7aff', '#e7beff'], orange = ['#fd663e', '#ffb55f']
+const mint = ['#31c6a2', '#89f3c9'], coral = ['#ef7a59', '#ffd49a']
+const frames = { app: blue, store: mint, system: orange, actor: coral, component: violet }
+const spriteColors = {
+  web: blue, mobile: violet, api: orange, sql: mint, worker: ['#ffbc3f', '#ffe58a'],
+  actor: coral, system: blue, component: violet,
+}
 function pixelBox(c: Ctx, w: number, h: number, p: number, fill: string | null, stroke: string | null, lw = 3) {
   c.save()
   c.lineJoin = 'miter'
@@ -75,6 +80,54 @@ function pixelBox(c: Ctx, w: number, h: number, p: number, fill: string | null, 
   c.restore()
 }
 const sprites = {
+  actor: [
+    '     111111     ',
+    '    15555551    ',
+    '   1555555551   ',
+    '   1551551551   ',
+    '   1555555551   ',
+    '   1255115521   ',
+    '    12255221    ',
+    '     111111     ',
+    '   1122552211   ',
+    '  122225522221  ',
+    ' 12222222222221 ',
+    ' 12212222221221 ',
+    ' 13313333331331 ',
+    ' 11111111111111 ',
+  ],
+  system: [
+    '       11       ',
+    '     115511     ',
+    '   1155555511   ',
+    ' 11555555555511 ',
+    '1221155555511331',
+    '1222211551133331',
+    '1222222113333331',
+    '1222222113333331',
+    '1222222113333331',
+    '1222222113333331',
+    '1222222113333331',
+    ' 11222211333311 ',
+    '   1122113311   ',
+    '     111111     ',
+    '       11       ',
+  ],
+  component: [
+    '   111111111111 ',
+    '   1555555555531',
+    ' 111111115222231',
+    ' 144444415222231',
+    ' 111111115222231',
+    '   1522222222231',
+    '   1522222222231',
+    ' 111111115222231',
+    ' 144444415222231',
+    ' 111111115222231',
+    '   1522222222231',
+    '   1333333333331',
+    '   111111111111 ',
+  ],
   web: [
     '1111111111111111',
     '1222222222222221',
@@ -153,7 +206,7 @@ const sprites = {
     '     111111     ',
   ],
 }
-function sprite(c: Ctx, id: Picture, x: number, y: number, s: number, colors: string[]) {
+function sprite(c: Ctx, id: Glyph, x: number, y: number, s: number, colors: string[]) {
   const lines = sprites[id],
     u = s / 16
   c.save()
@@ -171,6 +224,10 @@ function sprite(c: Ctx, id: Picture, x: number, y: number, s: number, colors: st
 
 export const artwork: CardIllustration = {
   kind: 'eightbit',
+  motion: () => ({
+    rim: '#261c40', glow: 0, trail: false, steps: 38,
+    scenery: { kind: 'stars', color: '#fffac3' },
+  }),
   light: {
     bg: '#a6e4ff',
     grid: '#94d0e7',
@@ -198,8 +255,8 @@ export const artwork: CardIllustration = {
   expandInset: { right: 32, top: 19 }, // beside the square corner stud
   scene: retro,
   pixel: true,
-  face(id, dark) {
-    const hot = id === 'api'
+  face(type, dark) {
+    const hot = type === 'system'
     return {
       text: hot || !dark ? '#201939' : '#fff9e6',
       sub: hot ? '#201939' : dark ? '#dddcff' : '#413762',
@@ -207,16 +264,15 @@ export const artwork: CardIllustration = {
     }
   },
   icon(c, id, x, y, s, dark) {
-    // The code glyph consists of strokes alone. Keep it visible off its orange card.
+    // The code glyph consists of strokes alone.
     const pen = id === 'api' && dark ? '#fff384' : '#201939'
-    sprite(c, id, x, y, s, [pen, pixelColors[id], '#3b53a2', '#ffd364', secondary[id]])
+    const [main, light] = spriteColors[id]
+    sprite(c, id, x, y, s, [pen, main, '#3b53a2', '#ffd364', light])
   },
-  plate(c, id, w, h, dark) {
-    const key = id === 'actor' || id === 'system' || id === 'component' ? 'web' : id
-    const hot = key === 'api',
-      pen = '#201939',
-      main = pixelColors[key],
-      light = secondary[key]
+  plate(c, type, w, h, dark) {
+    const hot = type === 'system'
+    const pen = '#201939'
+    const [main, light] = frames[type]
     const fill = hot ? main : dark ? '#39316a' : '#fff9e6'
     c.save()
     c.translate(4, 6)

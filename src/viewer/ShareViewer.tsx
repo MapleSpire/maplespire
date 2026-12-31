@@ -324,6 +324,7 @@ export function ShareViewer({ token, mode }: ShareViewerProps) {
       data-testid="viewer-tool-pill"
       className="absolute left-1/2 top-3.5 z-30 flex -translate-x-1/2 items-center gap-1 rounded-[15px] border border-line bg-surface-100 p-1.5 elevation-xl"
     >
+      <div id="diagram-hover-anchor" className="pointer-events-none absolute left-1/2 top-full flex w-[calc(100vw-24px)] -translate-x-1/2 justify-center" />
       <button
         type="button"
         data-testid="viewer-zoom-out"

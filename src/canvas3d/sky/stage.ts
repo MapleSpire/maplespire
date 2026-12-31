@@ -34,6 +34,8 @@ import { drawGlider, drawSketchSky, sketchLayers } from './sketchSky'
 /** Half of the longest side of the board, in units of the landscape. */
 export const BOARD_UNITS = 6.5
 
+const neonDaylight = (mood: Mood) => mood.levels.neon * (1 - mood.levels.night)
+
 interface Level {
   world: number
   steps: number
@@ -457,7 +459,8 @@ export function createSkyStage(
     uniforms.tBloom.value = spreads[0].texture
     // The page opens from its centre, as a gap in the mist.
     uniforms.uAperture.value.set(0.5 * size.width / size.height, 0.5, open * 2.6 - 0.45, 0.5)
-    uniforms.uFinish.value.set(0.62 / halos.length, 0.3, at?.waving ? 0.006 * at.flash : 0, 0.014)
+    const day = at ? THREE.MathUtils.lerp(neonDaylight(at.mood), neonDaylight(at.next), at.passed) : 0
+    uniforms.uFinish.value.set(0.62 / halos.length, 0.3 - 0.22 * day, at?.waving ? 0.006 * at.flash : 0, 0.014)
     if (at) uniforms.uPage.value.copy(at.page)
     uniforms.uWorld.value = open >= 1 ? 1 : THREE.MathUtils.smoothstep(open, 0, 0.12)
     if (open >= 1) uniforms.uAperture.value.z = 9

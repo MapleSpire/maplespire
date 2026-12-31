@@ -28,6 +28,12 @@ describe('iso3dVerticalStretch', () => {
     expect(iso3dVerticalStretch(55) * Math.cos((55 * Math.PI) / 180)).toBeCloseTo(1.15, 6) // projected == 1.15×
   })
 
+  it('shortens an overextended layout when rows also run across the screen', () => {
+    expect(iso3dVerticalStretch(52, 34)).toBeLessThan(iso3dVerticalStretch(52))
+    expect(iso3dVerticalStretch(52, 34)).toBeGreaterThan(1.15)
+    expect(iso3dVerticalStretch(52, 90)).toBeCloseTo(1.15)
+  })
+
   it('stays finite at extreme tilts', () => {
     expect(iso3dVerticalStretch(89.9)).toBeLessThanOrEqual(1.15 / 0.05 + 1e-9)
   })

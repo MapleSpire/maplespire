@@ -73,12 +73,14 @@ describe('placeLabels', () => {
 })
 
 describe('a label between two shapes', () => {
-  it('keeps the full label for the 3D board when the 2D view only draws protocols', async () => {
+  it('reserves protocol space in compact 3D and keeps the full label for detailed 3D', async () => {
     const link = { ...arrow('uses', 'a', 'b', LONG), properties: { protocol: 'HTTPS' } }
     const { diagram, ctx } = view(systems('a', 'b'), [link])
     const compact = { ...diagram, detailsOnHover: true }
     const board = await optimizeDiagram(compact, ctx, 'lr', { space: '3d' })
-    expect(board.solution.edgeGeoms[0].label).toBe(LONG)
+    expect(board.solution.edgeGeoms[0].label).toBe('HTTPS')
+    expect((await optimizeDiagram(diagram, ctx, 'lr', { space: '3d' })).solution.edgeGeoms[0].label).toBe(LONG)
+    expect(link.label).toBe(LONG)
     expect(compact.detailsOnHover).toBe(true)
   })
 

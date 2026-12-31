@@ -15,7 +15,7 @@
 import { Box3, Mesh, PlaneGeometry, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 import { TITLE_SIZE, TITLE_STEP } from '../boardType'
-import { layOnRoof, lidDetails, lidLook, roofLook, roofStage, ROOF_STAGES, type RoofStage } from './roof'
+import { layOnRoof, lidDetails, roofLook, roofStage, ROOF_STAGES, type RoofStage } from './roof'
 
 const LINE = TITLE_SIZE * TITLE_STEP
 const room = { top: 6, bottom: 93, width: 142 }
@@ -24,33 +24,18 @@ const content = { icon: true, title: name, description: 12.65, badge: 16 }
 const look = (stage: RoofStage, over: Partial<typeof content> = {}) => roofLook(stage, room, { ...content, ...over })
 
 describe('what a roof says at each distance', () => {
-  it('adds the type, then the description, as the camera comes closer', () => {
-    const stages = [0.15, 0.23, 0.3].map((px) => roofStage(px, 10, 11, 120))
-    expect(stages).toEqual([0, 1, 2])
-    expect(ROOF_STAGES.map((s) => [!!look(s).icon, !!look(s).badge, !!look(s).description])).toEqual([
-      [true, false, false], [true, true, false], [true, true, true],
+  it('keeps the type even on distant shapes and brings back the description up close', () => {
+    expect([.01, .23, .42].map(px => roofStage(px, 11, 120))).toEqual([0, 0, 1])
+    expect(roofStage(.6, 11, 80)).toBe(0)
+    expect(ROOF_STAGES.map(s => [!!look(s).icon, !!look(s).badge, !!look(s).description])).toEqual([
+      [true, true, false], [true, true, true],
     ])
-  })
-
-  it('shows both details on a framed board and preserves the far view', () => {
-    // An 844px-wide README view, 52 degree FOV, a 32 degree orbit.
-    const cap = (distance: number) => 0.727 * 460 * Math.cos(32 * Math.PI / 180) /
-      (2 * distance * Math.tan(26 * Math.PI / 180))
-    const width = (d: number) => 205 * 460 / (2 * d * Math.tan(26 * Math.PI / 180))
-    expect([2200, 1030, 270].map(d => roofStage(cap(d), 10, 11, width(d)))).toEqual([0, 2, 2])
-  })
-
-  it('preserves the name and icon on small cards at the default framing, then restores detail', () => {
-    // The imported four-container model at 1280 by 720 uses 160 by 100 cards.
-    const px = .514
-    const cap = .285
-    expect([1, 2, 4].map(k => roofStage(cap * k, 10, 11, 160 * px * k))).toEqual([0, 2, 2])
   })
 
   it('uses spare space for details without overflowing a wide line or crowding the name', () => {
     const area = { top: 6, bottom: 129, width: 187 }
     for (const width of [72, 185]) {
-      const v = roofLook(2, area, { ...content, descriptionWidth: width, badgeWidth: 64 })
+      const v = roofLook(1, area, { ...content, descriptionWidth: width, badgeWidth: 64 })
       expect(v.description!.sx).toBeGreaterThan(width === 72 ? 1.5 : 1)
       expect(v.description!.sx * width).toBeLessThanOrEqual(area.width)
       expect(v.badge!.sx).toBeGreaterThan(1.5)
@@ -67,8 +52,8 @@ describe('what a roof says at each distance', () => {
       expect(icon!.size).toBeGreaterThan(title.sy * LINE)
     }
     // from afar both use the room the rest leaves
-    expect(look(0).icon!.size).toBeGreaterThan(40)
-    expect(look(0).icon!.size).toBeGreaterThan(look(2).icon!.size)
+    expect(look(0).icon!.size).toBeGreaterThan(32)
+    expect(look(0).icon!.size).toBeGreaterThan(look(1).icon!.size)
   })
 
   it.each([1, 2, 3])('keeps %i lines of name inside the roof, without overlap', (lines) => {
@@ -90,7 +75,7 @@ describe('what a roof says at each distance', () => {
   })
 
   it('drops the description of a roof too short for it', () => {
-    const { description, badge } = roofLook(2, { top: 6, bottom: 60, width: 142 }, content)
+    const { description, badge } = roofLook(1, { top: 6, bottom: 60, width: 142 }, content)
     expect(description).toBeNull()
     expect(badge).not.toBeNull()
   })
@@ -103,13 +88,13 @@ describe('what a roof says at each distance', () => {
 
 describe('the lid of a store', () => {
   const R = 46
-  it.each([0, 12.65, 25.3])('keeps %i units of store description on the lid with a localized type', (height) => {
+  it.each([0, 12.65, 25.3])('fits %i units of optional store description on the lid with a localized type', (height) => {
     const title = { width: 48, height: LINE }
     for (const width of [64, 102]) {
       for (const stage of ROOF_STAGES) {
         const v = lidDetails(stage, R, title, { width: 70, height }, { width, height: 16 })
-        expect(!!v.badge).toBe(stage >= 1)
-        expect(!!v.description).toBe(stage === 2 && !!height)
+        expect(!!v.badge).toBe(true)
+        expect(!!v.description).toBe(stage === 1 && !!height)
         const boxes = [
           [v.icon!.z, v.icon!.size, v.icon!.size],
           [v.title.z, title.width * v.title.sx, title.height * v.title.sy],
@@ -124,16 +109,6 @@ describe('the lid of a store', () => {
         }
       }
     }
-  })
-  it.each([[{ width: 27, height: LINE }], [{ width: 36, height: LINE * 2 }], [{ width: 48, height: LINE * 3 }]])('fits %o and its mark in the round', (title) => {
-    const { icon, title: t } = lidLook(R, title)
-    // the corners of both stay on the lid
-    expect(Math.hypot(icon.size / 2, icon.z - icon.size / 2)).toBeLessThanOrEqual(R)
-    const half = (t.sy * title.height) / 2
-    for (const z of [t.z - half, t.z + half]) expect(Math.hypot((t.sx * title.width) / 2, z)).toBeLessThanOrEqual(R)
-    expect(t.z - half).toBeGreaterThanOrEqual(icon.z + icon.size / 2)
-    // it used to be 14 beside a name of two lines, 22 beside a short one
-    expect(icon.size).toBeGreaterThanOrEqual(title.height > LINE * 2.5 ? 22 : title.height > LINE ? 28 : 38)
   })
 })
 

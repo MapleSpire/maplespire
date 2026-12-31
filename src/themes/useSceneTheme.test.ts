@@ -76,8 +76,8 @@ it('never builds a district with the previous plugin or the previous day/night m
   expect(environments).toEqual([
     ['eightbit', 'light', 'eightbit'],
     ['cyberpunk', 'light', 'cyberpunk'],
-    ['graffiti', 'light', null],
-    ['graffiti', 'dark', null],
+    ['graffiti', 'light', 'graffiti'],
+    ['graffiti', 'dark', 'graffiti'],
   ])
   expect(rebuild).toHaveBeenCalledTimes(4)
 })

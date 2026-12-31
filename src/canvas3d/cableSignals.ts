@@ -13,6 +13,8 @@
 // GNU Affero General Public License for more details.
 
 import * as THREE from 'three'
+import type { ResolvedConnectionAnimation } from '../skins/connectionAnimation'
+import { motionTime, signalOpacity, signalPhase, TRAIL_COUNT, TRAIL_STEP, type ConnectionMotion } from '../themes/connectionMotion'
 import type { ConnectionHighlightStyle } from '../types'
 
 export type SignalStyle = Exclude<ConnectionHighlightStyle, 'none'>
@@ -21,6 +23,8 @@ export interface SignalRoute {
   /** The run of the cable, layer-local. */
   line: readonly { x: number; y: number; z: number }[]
   phase: number
+  index?: number
+  colors?: ResolvedConnectionAnimation
   /** Thickness of the cable: every effect is sized after it. */
   radius: number
   strength: number
@@ -28,11 +32,11 @@ export interface SignalRoute {
   color: string
 }
 
-type Shape = 'pearl' | 'bolt' | 'beam' | 'ring' | 'spark'
+type Shape = 'pixel' | 'pearl' | 'bolt' | 'beam' | 'ring' | 'spark'
 
 /** Most pieces one cable needs, and what they are made of. */
 const KIT: Record<SignalStyle, { shape: Shape; pieces: number }> = {
-  'traveling-dot': { shape: 'pearl', pieces: 1 },
+  'traveling-dot': { shape: 'pearl', pieces: TRAIL_COUNT + 1 },
   'gradient-flow': { shape: 'pearl', pieces: 22 },
   lightning: { shape: 'bolt', pieces: 16 },
   pulse: { shape: 'ring', pieces: 4 },
@@ -49,6 +53,7 @@ export const SIGNAL_BUDGET = 6000
 const pace = (length: number) => 74 + length * 0.12
 
 function shapeOf(shape: Shape): THREE.BufferGeometry {
+  if (shape === 'pixel') return new THREE.BoxGeometry(2, 2, 2)
   if (shape === 'pearl') return new THREE.SphereGeometry(1, 12, 8)
   if (shape === 'ring') return new THREE.TorusGeometry(1, 0.1, 5, 24)
   if (shape === 'spark') return new THREE.OctahedronGeometry(1)
@@ -69,9 +74,18 @@ const ease = (v: number) => {
 }
 
 /** Even steps along a cable: at each, the point, the side and the top. */
-interface Track { route: SignalRoute; total: number; step: number; steps: number; frame: Float32Array; cool: THREE.Color }
+interface Track {
+  route: SignalRoute
+  total: number
+  step: number
+  steps: number
+  frame: Float32Array
+  cool: THREE.Color
+  hot: THREE.Color
+  strands?: THREE.Color[]
+}
 
-function trackOf(route: SignalRoute): Track | null {
+function trackOf(route: SignalRoute, style: SignalStyle, hot: string): Track | null {
   const { line } = route
   const reach = [0]
   for (let i = 1; i < line.length; i++) {
@@ -91,7 +105,14 @@ function trackOf(route: SignalRoute): Track | null {
     // top = side x along
     frame.set([a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, sx, 0, sz, -sz * ay, sz * ax - sx * az, sx * ay], k * 9)
   }
-  return { route, total, step: total / steps, steps, frame, cool: new THREE.Color(route.color) }
+  const { colors } = route
+  const base = style === 'electric' ? colors?.electric : colors?.color
+  return {
+    route, total, step: total / steps, steps, frame,
+    cool: new THREE.Color(base ?? route.color),
+    hot: new THREE.Color(colors?.highlight ?? hot),
+    strands: style === 'strands' ? colors?.strands.map(css => new THREE.Color(css)) : undefined,
+  }
 }
 
 /** The signals that travel along the cables, one look per animation style.
@@ -102,6 +123,7 @@ export class CableSignals {
   private tracks: Track[] = []
   private style: SignalStyle = 'traveling-dot'
   private shapes = new Map<Shape, THREE.BufferGeometry>()
+  private motion?: ConnectionMotion
   private hot = new THREE.Color()
   private n = 0
   /** The moment the pieces were last laid out for. */
@@ -114,10 +136,14 @@ export class CableSignals {
   constructor(power: THREE.IUniform<number>, capacity: number, composed: boolean) {
     const material = new THREE.ShaderMaterial({
       name: 'cable-signals',
-      uniforms: { uPower: power },
+      uniforms: { uPower: power, uMarker: { value: 0 }, uRim: { value: new THREE.Color() } },
       vertexShader: /* glsl */ `
         varying vec3 vTint;
+        varying vec3 vNormalView;
+        varying vec3 vLocal;
         void main() {
+          vNormalView = normalMatrix * normal;
+          vLocal = position;
           vec4 p = vec4(position, 1.0);
           vTint = vec3(1.0);
           #ifdef USE_INSTANCING
@@ -130,9 +156,24 @@ export class CableSignals {
         }`,
       fragmentShader: /* glsl */ `
         varying vec3 vTint;
+        varying vec3 vNormalView;
+        varying vec3 vLocal;
         uniform float uPower;
+        uniform float uMarker;
+        uniform vec3 uRim;
         void main() {
-          gl_FragColor = vec4(vTint * uPower, 1.0);
+          vec3 color = vTint * uPower;
+          if (uMarker > 1.5) {
+            vec3 a = abs(vLocal);
+            float edge = max(min(a.x, a.y), min(max(a.x, a.y), a.z));
+            color = mix(color, uRim, smoothstep(0.74, 0.86, edge));
+          } else if (uMarker > 0.5) {
+            vec3 n = normalize(vNormalView);
+            color *= 0.65 + 0.35 * max(0.0, n.z);
+            color = mix(color, uRim, 1.0 - smoothstep(0.36, 0.55, n.z));
+            color += vec3(1.0, 0.98, 0.78) * smoothstep(0.93, 0.99, dot(n, normalize(vec3(-0.32, 0.42, 1.0))));
+          }
+          gl_FragColor = vec4(color, 1.0);
           ${composed ? '' : '#include <tonemapping_fragment>\n#include <colorspace_fragment>'}
         }`,
     })
@@ -171,12 +212,16 @@ export class CableSignals {
   }
 
   /** `hot`: colour of the brightest parts. */
-  follow(routes: readonly SignalRoute[], hot: string, style: SignalStyle): void {
-    this.hot.set(hot)
+  follow(routes: readonly SignalRoute[], hot: string, style: SignalStyle, motion?: ConnectionMotion): void {
+    this.motion = motion
+    const marker = style === 'traveling-dot' && motion
+    const uniforms = this.mesh.material.uniforms
+    uniforms.uMarker.value = marker ? marker.steps ? 2 : 1 : 0
+    uniforms.uRim.value.set(motion?.rim ?? '#ffffff')
     this.style = style
     this.shown = -1
-    this.mesh.geometry = this.shape(KIT[style].shape)
-    this.tracks = routes.flatMap((route) => (route.line.length > 1 && route.strength > 0.5 ? trackOf(route) ?? [] : []))
+    this.mesh.geometry = this.shape(motion?.steps && (style === 'traveling-dot' || style === 'sparkle' || style === 'gradient-flow') ? 'pixel' : KIT[style].shape)
+    this.tracks = routes.flatMap((route) => (route.line.length > 1 && route.strength > 0.5 ? trackOf(route, style, hot) ?? [] : []))
   }
 
   /** `time` is negative while the connection animations are off. */
@@ -186,9 +231,11 @@ export class CableSignals {
     this.shown = time
     this.n = 0
     const pieces = Math.max(1, Math.min(KIT[this.style].pieces, Math.floor(this.capacity / this.tracks.length)))
+    const clock = this.style === 'traveling-dot' ? time : motionTime(time, this.style, this.motion)
     for (const track of this.tracks) {
       this.cool = track.cool
-      this[this.style](track, time, pieces)
+      this.hot = track.hot
+      this[this.style](track, clock, pieces)
     }
     this.mesh.count = this.n
     this.mesh.instanceMatrix.needsUpdate = true
@@ -205,6 +252,7 @@ export class CableSignals {
   }
 
   private travel({ total, route }: Track, time: number, speed = 1): number {
+    if (this.style === 'traveling-dot' && this.motion) return signalPhase(time, route.index ?? 0, this.motion)
     return ((time * speed * pace(total)) / total + route.phase) % 1
   }
 
@@ -278,9 +326,22 @@ export class CableSignals {
   }
 
   /** The pearl of the site, on top of the cable. */
-  private 'traveling-dot'(track: Track, time: number): void {
+  private 'traveling-dot'(track: Track, time: number, pieces: number): void {
     const { total, route: { radius } } = track
     const travel = this.travel(track, time)
+    if (this.motion) {
+      const fade = signalOpacity(travel)
+      if (fade === 0) return
+      const r = Math.max(4, radius * 1.8) * fade
+      this.ball(this.beside(track, total * travel, 0, radius, this.a), r, 0)
+      if (this.motion.trail) {
+        for (let i = 1; i < pieces && travel - i * TRAIL_STEP > 0.026; i++) {
+          const d = total * (travel - i * TRAIL_STEP)
+          this.ball(this.beside(track, d, 0, radius, this.a), r * 0.69 * (1 - i / pieces), 0)
+        }
+      }
+      return
+    }
     const p = this.at(track, Math.min(total, 6 + Math.max(0, total - 12) * travel))
     this.ball([p[0], p[1] + radius * 1.2, p[2]], radius * 1.35 * (0.6 + 0.5 * Math.sin(Math.PI * travel)), 1)
   }
@@ -384,6 +445,7 @@ export class CableSignals {
     const long = Math.min(170, total * 0.85), parts = Math.max(3, Math.floor(pieces / 3))
     const from = (total + long) * this.travel(track, time, 0.75) - long
     for (let strand = 0; strand < 3; strand++) {
+      if (track.strands?.length) this.cool = track.strands[strand % track.strands.length]
       let drawn = false
       for (let i = 0; i <= parts; i++) {
         const s = i / parts, d = from + long * s
@@ -394,7 +456,7 @@ export class CableSignals {
         const angle = d * 0.085 + (strand * Math.PI * 2) / 3 - time * 3.2
         const reach = radius * (0.7 + 1.9 * Math.sin(Math.PI * s))
         this.beside(track, d, Math.sin(angle) * reach, Math.cos(angle) * reach, this.b)
-        if (drawn) this.rod(this.a, this.b, radius * 0.42, strand / 2)
+        if (drawn) this.rod(this.a, this.b, radius * 0.42, track.strands ? 0 : strand / 2)
         this.swap()
         drawn = true
       }

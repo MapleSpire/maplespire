@@ -13,11 +13,16 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../../skins/types'
+import { perspectiveBar } from '../perspectives'
 import { stoneLight } from '../stoneLight'
 
 export const studioSkin: SkinConfig = {
   ...stoneLight,
   id: 'studio',
+  bottomBar: perspectiveBar(
+    ['#A56502', '#007E92', '#D44850', '#128465', '#8653C3', '#DC581E', '#3365CB', '#616A84'],
+    { span: 0.54, inset: 4, height: 6, outline: '#FFFFFF' }, 8,
+  ),
   name: 'Studio',
   description: 'Sculpted icons, raised cards and a warm coral focal point over a soft contour map.',
   three: { board: { home: 'sky' } },

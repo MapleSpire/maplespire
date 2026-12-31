@@ -13,8 +13,8 @@
 // GNU Affero General Public License for more details.
 
 /**
- * The box a new shape gets, whichever way it is created — the palette, a drop
- * on the canvas, the Model Objects page, or an import.
+ * Base size for model objects and imports. Illustrated diagrams may give
+ * those objects a different placement size (see themes/shapeSize.ts).
  *
  * Imports used their own per-type table (150-200 × 90-100), so an imported
  * diagram's shapes visibly did not match the ones a user then drew next to them

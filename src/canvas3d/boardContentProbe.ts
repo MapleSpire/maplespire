@@ -140,11 +140,13 @@ export function boardContentProbe(board: BoardView) {
         hasTech: boolean
         title: { font: string; size: number; visible: boolean } | null
         badge: { visible: boolean; scale: number } | null
+        typeVisible: boolean
         foreignFonts: string[]
       }[] = []
       for (const [id, unit] of board.nodes) {
         let title: { font: string; size: number; visible: boolean } | null = null
         let badge: { visible: boolean; scale: number } | null = null
+        let typeVisible = false
         const foreignFonts: string[] = []
         for (const child of unit.children) {
           const font = child.userData.fontId as string | undefined // text.makeText
@@ -152,6 +154,7 @@ export function boardContentProbe(board: BoardView) {
           if (child.userData.cardContentRole === 'title' || child.userData.storeTag === 'text') {
             title = { font: font ?? '?', size: (child as Text).fontSize as number, visible: child.visible }
           }
+          if (child.userData.cardContentRole === 'typeBadgeText') typeVisible = child.visible && child.scale.x > 0
           if (child.userData.cardContentRole === 'icon' || child.userData.drumBadge === true) {
             badge = { visible: child.visible, scale: child.scale.x }
           }
@@ -162,6 +165,7 @@ export function boardContentProbe(board: BoardView) {
           hasTech: unit.userData.hasTech === true,
           title,
           badge,
+          typeVisible,
           foreignFonts,
         })
       }

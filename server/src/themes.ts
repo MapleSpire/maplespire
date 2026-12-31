@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { createHash } from 'node:crypto'
 import { pool } from './db.js'
 
 /**
@@ -25,7 +26,10 @@ import { pool } from './db.js'
 export interface ThemeRecord {
   id: string
   name: string
+  /** Editorial credit, independent of the account that published the revision. */
   author: string
+  publisher: string
+  revision: number
   version: string
   sdkVersion: string
   code: string
@@ -69,7 +73,7 @@ function assetProblem(value: unknown): string | null {
 export function validateThemePayload(body: unknown): string | null {
   if (!body || typeof body !== 'object') return 'invalid body'
   const b = body as Record<string, unknown>
-  if (typeof b.id !== 'string' || !/^community:[\w:-]+$/.test(b.id)) return 'id must look like "community:<author>:<slug>"'
+  if (typeof b.id !== 'string' || b.id.length > 200 || !/^community:[\w:-]+$/.test(b.id)) return 'id must look like "community:<author>:<slug>"'
   if (typeof b.name !== 'string' || b.name.length === 0 || b.name.length > 80) return 'name required (<= 80 chars)'
   if (typeof b.author !== 'string' || b.author.length === 0 || b.author.length > 80) return 'author required (<= 80 chars)'
   if (typeof b.version !== 'string' || !SEMVER.test(b.version)) return 'version must be semver'
@@ -87,11 +91,15 @@ export function validateThemePayload(body: unknown): string | null {
 }
 
 function mapRow(r: Record<string, unknown>): ThemeRecord {
-  const { [ASSET_KEY]: assets, ...baseConfig } = r.base_config as Record<string, unknown>
+  const { [ASSET_KEY]: embedded, ...baseConfig } = r.base_config as Record<string, unknown>
+  const assets = r.assets ?? embedded
   return {
     id: r.id as string,
     name: r.name as string,
     author: r.author as string,
+    // Distinguish publishers without exposing a global user id or email.
+    publisher: createHash('sha256').update('gallery:' + r.publisher_user_id).digest('hex').slice(0, 12),
+    revision: Number(r.revision),
     version: r.version as string,
     sdkVersion: r.sdk_version as string,
     code: r.code as string,
@@ -108,52 +116,103 @@ function mapRow(r: Record<string, unknown>): ThemeRecord {
 /** Number of reports after which a theme is auto-hidden from the gallery. */
 const REPORT_HIDE_THRESHOLD = 5
 
+// Only a recorded publication is distributable. In particular, a legacy
+// theme needs a platform admin to review and republish it first.
+const VISIBLE_THEMES = `
+  FROM theme_plugins p
+  JOIN theme_revisions r ON r.theme_id = p.id AND r.revision = p.revision
+  WHERE NOT p.hidden`
+// Serve exactly what was archived, even if an older instance writes to the
+// legacy columns during a rolling upgrade.
+const FIELDS = `p.id, r.payload->>'name' AS name, r.payload->>'author' AS author,
+  r.payload->>'version' AS version, r.payload->>'sdkVersion' AS sdk_version,
+  r.payload->>'code' AS code, r.payload->>'price' AS price, r.payload->'baseConfig' AS base_config,
+  p.installs, p.created_at, r.published_at AS updated_at, p.revision, r.publisher_user_id`
+
 export async function listThemes(): Promise<ThemeRecord[]> {
   const { rows } = await pool.query(
-    `SELECT id, name, author, version, sdk_version, code,
-            base_config - '${ASSET_KEY}' AS base_config, base_config ? '${ASSET_KEY}' AS has_assets,
-            price, installs, created_at, updated_at
-     FROM theme_plugins WHERE hidden = false ORDER BY updated_at DESC LIMIT 200`,
+    `SELECT ${FIELDS}, r.payload ? 'assets' AS has_assets
+     ${VISIBLE_THEMES} ORDER BY r.published_at DESC LIMIT 200`,
   )
   return rows.map(mapRow)
 }
 
 export async function getTheme(id: string): Promise<ThemeRecord | null> {
   const { rows } = await pool.query(
-    `SELECT id, name, author, version, sdk_version, code, base_config, price, installs, created_at, updated_at
-     FROM theme_plugins WHERE id = $1`,
+    `SELECT ${FIELDS}, r.payload->'assets' AS assets ${VISIBLE_THEMES} AND p.id = $1`,
     [id],
   )
   return rows[0] ? mapRow(rows[0]) : null
 }
 
-export async function publishTheme(body: Record<string, unknown>): Promise<ThemeRecord> {
+/** The authenticated actor comes from the session. The role read, upsert,
+ * restorable snapshot and platform audit event commit in one SQL statement. */
+export async function publishTheme(body: Record<string, unknown>, userId: string): Promise<ThemeRecord | null> {
   const config = body.assets === undefined ? body.baseConfig
     : { ...(body.baseConfig as Record<string, unknown>), [ASSET_KEY]: body.assets }
   const { rows } = await pool.query(
-    `INSERT INTO theme_plugins (id, name, author, version, sdk_version, code, base_config, price)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-     ON CONFLICT (id) DO UPDATE SET
-       name = EXCLUDED.name, author = EXCLUDED.author, version = EXCLUDED.version,
-       sdk_version = EXCLUDED.sdk_version, code = EXCLUDED.code,
-       base_config = EXCLUDED.base_config, price = EXCLUDED.price, updated_at = NOW()
-     RETURNING id, name, author, version, sdk_version, code, base_config, price, installs, created_at, updated_at`,
-    [body.id, body.name, body.author, body.version, body.sdkVersion, body.code, JSON.stringify(config), Number(body.price ?? 0)],
+    `WITH publisher AS (
+       SELECT id FROM users WHERE id = $9 AND status = 'active' AND is_platform_admin FOR SHARE
+     ), saved AS (
+       INSERT INTO theme_plugins (id, name, author, version, sdk_version, code, base_config, price, revision)
+       SELECT $1, $2, $3, $4, $5, $6, $7::jsonb, $8, 1 FROM publisher
+       ON CONFLICT (id) DO UPDATE SET
+         name = EXCLUDED.name, author = EXCLUDED.author, version = EXCLUDED.version,
+         sdk_version = EXCLUDED.sdk_version, code = EXCLUDED.code,
+         base_config = EXCLUDED.base_config, price = EXCLUDED.price, updated_at = NOW(),
+         revision = theme_plugins.revision + 1, reports = 0,
+         installs = CASE WHEN theme_plugins.revision = 0 THEN 0 ELSE theme_plugins.installs END
+       WHERE NOT theme_plugins.hidden
+       RETURNING *
+     ), snapshot AS (
+       SELECT s.*, jsonb_build_object(
+         'id', id, 'name', name, 'author', author, 'version', version, 'sdkVersion', sdk_version,
+         'code', code, 'baseConfig', base_config - '${ASSET_KEY}', 'price', price
+       ) || CASE WHEN base_config ? '${ASSET_KEY}' THEN jsonb_build_object('assets', base_config -> '${ASSET_KEY}')
+                 ELSE '{}'::jsonb END AS payload
+       FROM saved s
+     ), archived AS (
+       INSERT INTO theme_revisions (theme_id, revision, publisher_user_id, published_at, content_sha256, payload)
+       SELECT id, revision, $9, updated_at, encode(sha256(convert_to(payload::text, 'UTF8')), 'hex'), payload
+       FROM snapshot
+       RETURNING theme_id, revision, publisher_user_id, content_sha256
+     ), logged AS (
+       INSERT INTO audit_log (actor_user_id, action, target_kind, target_id, detail)
+       SELECT publisher_user_id, 'theme.published', 'theme', theme_id,
+              jsonb_build_object('revision', revision, 'sha256', content_sha256)
+       FROM archived
+     )
+     SELECT s.*, a.publisher_user_id FROM saved s JOIN archived a ON a.theme_id = s.id`,
+    [body.id, body.name, body.author, body.version, body.sdkVersion, body.code, JSON.stringify(config), Number(body.price ?? 0), userId],
   )
-  return mapRow(rows[0])
+  return rows[0] ? mapRow(rows[0]) : null
 }
 
-export async function incrementInstalls(id: string): Promise<void> {
-  await pool.query(`UPDATE theme_plugins SET installs = installs + 1 WHERE id = $1`, [id])
-}
-
-/** Flag a theme; auto-hide it from the gallery once enough reports accumulate. */
-export async function reportTheme(id: string): Promise<void> {
-  await pool.query(
-    `UPDATE theme_plugins
-       SET reports = reports + 1,
-           hidden = hidden OR (reports + 1) >= $2
-     WHERE id = $1`,
-    [id, REPORT_HIDE_THRESHOLD],
+/** Serialize with publication/moderation before recording an action. The
+ * unique key decides whether to count it, including simultaneous retries. */
+export async function recordThemeActivity(
+  kind: 'install' | 'report', id: string, userId: string, revision: number,
+): Promise<boolean> {
+  const { rows } = await pool.query<{ visible: boolean }>(
+    `WITH actor AS (
+       SELECT id FROM users WHERE id = $3 AND status = 'active' FOR SHARE
+     ), visible AS (
+       SELECT p.id, p.revision ${VISIBLE_THEMES} AND p.id = $1 AND p.revision = $2
+       AND EXISTS (SELECT 1 FROM actor)
+       FOR UPDATE OF p
+     ), counted AS (
+       INSERT INTO theme_activity (theme_id, user_id, kind, revision)
+       SELECT id, $3, $4, CASE WHEN $4 = 'report' THEN revision ELSE 0 END FROM visible
+       ON CONFLICT DO NOTHING RETURNING theme_id, kind
+     ), applied AS (
+       UPDATE theme_plugins p
+       SET installs = p.installs + CASE WHEN c.kind = 'install' THEN 1 ELSE 0 END,
+           reports = p.reports + CASE WHEN c.kind = 'report' THEN 1 ELSE 0 END,
+           hidden = p.hidden OR (c.kind = 'report' AND p.reports + 1 >= $5)
+       FROM counted c WHERE p.id = c.theme_id
+     )
+     SELECT EXISTS(SELECT 1 FROM visible) AS visible`,
+    [id, revision, userId, kind, REPORT_HIDE_THRESHOLD],
   )
+  return rows[0].visible
 }

@@ -4,9 +4,38 @@ This guide shows how to build a **community theme** for the diagram canvas. A
 theme is a small TypeScript module that draws the canvas your way — boxes,
 connections, groups, backgrounds — using the **Theme SDK**.
 
-Start in **Item Shop → Community → Create theme**. The editor compiles your code
-and renders a live preview. Publishing to the shared gallery requires the
-permissions checked by [the gallery routes](../server/src/themeRoutes.ts).
+Where the shop is enabled, platform administrators can open **Item Shop →
+Community → Create theme**. The editor compiles your code and renders a live
+preview. Browsing the gallery does not start a community theme worker.
+Select **Live preview** on a card to run that preview.
+
+## Gallery permissions and upgrades
+
+The [gallery routes](../server/src/themeRoutes.ts) apply to the whole instance.
+Only an active platform administrator using their own account can publish or
+replace a theme. Organization administrators have no special gallery access.
+All writes require `AUTH=on`. Impersonation sessions and the `off` and `dual`
+modes are read-only. The author field credits the creator. The separate
+publisher tag identifies the publishing account without disclosing its email.
+
+- Before upgrading, suspend gallery traffic to older replicas and back up the
+  database. The migration leaves existing rows in `theme_plugins` at revision
+  zero. They are excluded from the list and individual downloads. Compare
+  their contents with a trusted source before republishing. The first
+  publication replaces the legacy fields. Review existing browser installs
+  separately, since they remain available offline.
+- Each publication records a new revision with its publisher, timestamp,
+  content digest and full payload in `theme_revisions`. The corresponding
+  `theme.published` audit event records the account, revision and digest.
+  To restore a visible theme, review a trusted archived payload and publish it
+  again with a higher plugin version so installed copies can opt into the update.
+- Installation receipts and reports include the displayed `revision` in the
+  JSON body. Each account counts once per theme for installs and once per
+  revision for reports. Five distinct reports hide the theme from both reads
+  and block republication. The server limits each account to 30 report
+  requests per hour. A platform operator must investigate a hidden theme
+  before reinstating it. Keep it hidden during review. If the archived
+  revision is unsafe, publish the reviewed replacement under a new id.
 
 ---
 
@@ -183,6 +212,34 @@ object: {
 Heavy effects must **no‑op when `ctx.fastMode` is true** (during interaction),
 or the watchdog may disable your theme.
 
+### Connection effects in built-in plugins
+
+An official plugin can declare `connectionMotion.light` and
+`connectionMotion.dark`. Illustrated themes supply the same data through
+`art.motion(palette, dark)`, with the signal colour taken from `palette.signal`.
+The editor chooses the style, visible connections and clock. The plugin
+controls the appearance without starting a timer or accessing a renderer.
+
+```ts
+connectionMotion: {
+  light: { signal: '#1789fe', rim: '#ffffff', trail: true, glow: 6 },
+  dark: { signal: '#43f0ff', rim: '#ffffff', trail: true, glow: 6 },
+},
+```
+
+Use `byType` for source-specific colours, `steps` for a stepped pixel marker
+and `rate` for per-style speed multipliers. For example, `rate: { pulse: 0.8 }`
+slows only the pulse. The skin's `connectionAnimation` still supplies highlights,
+electric arcs and strand colours. Custom copies and community skins keep
+their own palette and the standard motion.
+
+The 2D prototype supplies the traveling dot and moving scenery. The other
+eight styles use the same theme settings. A selected connection or an outgoing
+connection of a selected item can animate. With no selection, no animation is
+scheduled for these effects. Reduced motion and the diagram's animation switch
+take precedence. In 3D the marker follows the cable in space or stays on the
+printed line. Scenery is optional and disappears on a bare board.
+
 ---
 
 ## Example: a "blueprint" reskin
@@ -250,9 +307,10 @@ export default defineTheme({
    SDK target and asset manifest together with the preview image. Editing the
    source invalidates that preview for publication.
 4. Select **Publish**. The server stores the supplied fields and source code.
-   It does not run the plugin. The gallery list signals whether a separate
-   manifest exists. Installation fetches that manifest for the same revision
-   before registering the theme. The local copy includes the assets for offline use.
+   It does not run the plugin. A gallery preview or installation fetches the
+   current revision again, including any manifest. If the revision changed or
+   was withdrawn, refresh the gallery. The local copy includes the assets for
+   offline use.
 
 ### Embedded 3D assets
 

@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../../skins/types'
+import { cleanLightBar } from './perspectives'
 import { CLEAN_ANIM } from '../shared'
 
 export const defaultSkin: SkinConfig = {
@@ -223,31 +224,7 @@ export const defaultSkin: SkinConfig = {
     styleColor: '#8B5CF6',
     text: '#ffffff',
   },
-  bottomBar: {
-    height: 4,
-    cornerRadius: 8,
-    opacity: 1,
-    technology: {
-      React: '#61DAFB',
-      'Node.js': '#339933',
-      'Socket.io': '#010101',
-      'Firebase Auth': '#FFCA28',
-      S3: '#FF9900',
-      PostgreSQL: '#336791',
-      Redis: '#DC382D',
-      'Pub/Sub': '#4285F4',
-      Go: '#00ADD8',
-      'Cloud Scheduler': '#4285F4',
-    },
-    status: {
-      live: '#22C55E',
-      draft: '#9A958C',
-      down: '#DC2626',
-      unstable: '#D97A3D',
-    },
-    tagColorMode: 'original',
-    tagColors: [],
-  },
+  bottomBar: cleanLightBar,
   connectionAnimation: CLEAN_ANIM,
   renderStyle: {
     solidExternal: true, // quieter colours, not a fade: see contrast.test.ts

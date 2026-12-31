@@ -143,6 +143,18 @@ export function fitTitle(value: string, width: number, height: number, measure: 
   }
 }
 
+/** Leave the word break intact on a circular lid. A narrow chord can
+ * shrink a line as a unit without breaking a word into a stray letter. */
+export function lidTitle(value: string, radius: number, measure: Measure = inkWidth) {
+  const width = radius * 1.5
+  return fitTitle(value, width, TITLE_SIZE * TITLE_STEP * 3, measure)
+}
+
+/** Keep a rim around the drum in the box supplied by the layout. */
+export function drumRadius({ width, height }: { width: number; height: number }) {
+  return Math.max(46, Math.min(76, width * .4, height * .49))
+}
+
 export interface TitleSpace {
   /** Bounds in the card's local coordinates at full detail and at overview. */
   xRoom: number

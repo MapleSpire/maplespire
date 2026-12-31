@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../../skins/types'
+import { perspectiveBar } from '../perspectives'
 import { SLATE_ANIM } from './light'
 
 /**
@@ -227,31 +228,10 @@ export const slateSkinDark: SkinConfig = {
     styleColor: '#A78BFA',
     text: '#ffffff',
   },
-  bottomBar: {
-    height: 4,
-    cornerRadius: 8,
-    opacity: 1,
-    technology: {
-      React: '#61DAFB',
-      'Node.js': '#3FA13F',
-      'Socket.io': '#9CA3AF',
-      'Firebase Auth': '#FFCA28',
-      S3: '#FF9900',
-      PostgreSQL: '#5B91C9',
-      Redis: '#F0584B',
-      'Pub/Sub': '#5C9DFF',
-      Go: '#22C7E8',
-      'Cloud Scheduler': '#5C9DFF',
-    },
-    status: {
-      live: '#34D399',
-      draft: '#5A6B82',
-      down: '#F87171',
-      unstable: '#FB923C',
-    },
-    tagColorMode: 'original',
-    tagColors: [],
-  },
+  bottomBar: perspectiveBar(
+    ['#F9C956', '#4FD1EB', '#FF7790', '#4DDAA0', '#B29BF6', '#FB975C', '#79ACFF', '#B3C3D8'],
+    { span: 0.5, inset: 1, height: 4, outline: '#111827' }, 4,
+  ),
   connectionAnimation: SLATE_ANIM,
   // the paper board, the brick buildings and the warm light of its 3D view
   three: {

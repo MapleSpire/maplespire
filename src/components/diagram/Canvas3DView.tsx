@@ -28,6 +28,7 @@ import { initializeSceneTheme, useSceneTheme } from '../../themes/useSceneTheme'
 import { resolveSceneDecor } from '../../canvas3d/decor/decorSpec'
 import { DecorPopover } from './DecorPopover'
 import { CameraControls } from './CameraControls'
+import { DiagramHoverCard, type DetailReceiver } from './DiagramHoverCard'
 import { bindScenePreferences } from './scenePreferences'
 import { WebglFallback } from './WebglFallback'
 import { measureCanvasSafeInsets } from './canvasSafeArea'
@@ -83,6 +84,7 @@ export function Canvas3DView({
   const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const sceneRef = useRef<Scene3D | null>(null)
+  const detailReceiver = useRef<DetailReceiver>(null)
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
   const [phase, setPhase] = useState<MorphPhase>('boot')
@@ -134,8 +136,6 @@ export function Canvas3DView({
   const selectConnection = useModelStore((s) => s.selectConnection)
   const toggleSelectItem = useModelStore((s) => s.toggleSelectItem)
   const clearSelection = useModelStore((s) => s.clearSelection)
-  const moveObject = useModelStore((s) => s.moveObject)
-  const updateGroup = useModelStore((s) => s.updateGroup)
   const updateConnection = useModelStore((s) => s.updateConnection)
   const resetDiagram3dLayout = useModelStore((s) => s.resetDiagram3dLayout)
 
@@ -172,7 +172,7 @@ export function Canvas3DView({
       '3d',
       parentLookup((id) => getDiagramIndex().objectById.get(id)),
     )
-    scene.setData(filteredObjects, filteredConnections, filteredGroups, store.tags)
+    scene.setData(filteredObjects, filteredConnections, filteredGroups, store.tags, { detailsOnHover: diagram?.detailsOnHover })
   }, [])
 
   // Scene lifecycle — chunk lazy-loads on the FIRST 3D toggle of the session.
@@ -188,6 +188,7 @@ export function Canvas3DView({
       .then(({ Scene3D }) => {
         if (disposed) return
         scene = new Scene3D(canvas, {
+          onDetail: detail => detailReceiver.current?.(detail),
           onObjectSelect: (id, multi) => {
             if (id === null) {
               clearSelection()
@@ -209,8 +210,11 @@ export function Canvas3DView({
             if (id === null) clearSelection()
             else selectConnection(id)
           },
-          onObjectMove: (id, position) => moveObject(id, position),
-          onGroupMove: (id, position) => updateGroup(id, { position }),
+          onPlacementsCommit: (updates) => {
+            if (useUIStore.getState().canvasViewMode !== '3d') return
+            useModelStore.getState().updatePlacementsBatch(updates)
+            syncData()
+          },
           // Same handlers as CanvasView; in 3D mode the store redirects the
           // routing fields to their *3d twins (fork-on-first-3D-edit).
           onConnectionAnchorMove: (connId, end, targetId, anchorIndex) => {
@@ -226,8 +230,6 @@ export function Canvas3DView({
           onConnectionLabelMove: (connId, position, offset) => {
             updateConnection(connId, { labelPosition: position, labelOffset: offset })
           },
-          // The board writes a drag on every pointermove; its end closes the
-          // undo entry, so one drag is one Ctrl+Z.
           onDragEnd: () => undoHistory.seal(),
         })
         sceneRef.current = scene
@@ -391,7 +393,7 @@ export function Canvas3DView({
   // the lines' routes: an edited bend changes nothing else in this list.
   useEffect(() => {
     if (ready) syncData()
-  }, [ready, syncData, objects, connections, groups, currentDiagram?.layouts, currentDiagram?.layouts3d, currentDiagram?.lowerRouting])
+  }, [ready, syncData, objects, connections, groups, currentDiagram?.layouts, currentDiagram?.layouts3d, currentDiagram?.lowerRouting, currentDiagram?.detailsOnHover])
   useSceneTheme(sceneRef, ready)
   useEffect(() => {
     if (ready) sceneRef.current?.setLandscapeInsets(editorCanvasInsets(leftSidebarOpen, rightSidebarOpen))
@@ -511,6 +513,9 @@ export function Canvas3DView({
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <div className="h-6 w-6 animate-spin rounded-full border-2 border-fg-subtle border-t-transparent" />
         </div>
+      )}
+      {active && currentDiagram?.detailsOnHover && (
+        <DiagramHoverCard key={currentDiagram.id} receiver={detailReceiver} />
       )}
       {/* Sits left of the floating right panel like the 2D zoom cluster (which
           lives at bottom-3.5; stack above it). Crossfades with the canvas. */}

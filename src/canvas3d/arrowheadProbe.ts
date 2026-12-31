@@ -21,9 +21,8 @@ import { inkHeadAt, type InkView } from './inkProjection'
 interface ArrowOcclusion {
   nodes: Iterable<THREE.Object3D>
   plates: THREE.Mesh[]
-  padRadius: number
+  padRadii: ReadonlyMap<string, number>
   solids: readonly { pts: readonly { x: number; y: number; z: number }[] }[]
-  storeIds: ReadonlySet<string>
   wppTarget: number
 }
 
@@ -36,7 +35,7 @@ interface ArrowOcclusion {
  * first). */
 export function arrowheadProbe(
   { layer, arrows, lines, cam, canvas }: InkView,
-  { nodes, plates, solids, storeIds, padRadius, wppTarget }: ArrowOcclusion,
+  { nodes, plates, solids, padRadii, wppTarget }: ArrowOcclusion,
 ): Scene3dArrowhead[] {
   cam.updateMatrixWorld()
   const rect = canvas.getBoundingClientRect()
@@ -255,14 +254,14 @@ export function arrowheadProbe(
       }
     }
     // plan distance from the tip to the target's 3D silhouette (< 0:
-    // inside it): a lit drum's pad circle (as buildStandee lays it: PAD_R
+    // inside it): a lit drum's pad circle (as buildStandee lays it: a disc
     // round the rect's centre — read from the model here, never from the
     // head placement it checks), else the rect (a card's slab)
     const t = a.target
     const dxIn = Math.max(t.x - a.head.x, 0, a.head.x - (t.x + t.w))
     const dzIn = Math.max(t.y - a.head.z, 0, a.head.z - (t.y + t.h))
-    const drum = a.ink !== null && storeIds.has(a.toId)
-    const discD = drum ? Math.hypot(a.head.x - (t.x + t.w / 2), a.head.z - (t.y + t.h / 2)) - padRadius : null
+    const padRadius = a.ink !== null ? padRadii.get(a.toId) : undefined
+    const discD = padRadius !== undefined ? Math.hypot(a.head.x - (t.x + t.w / 2), a.head.z - (t.y + t.h / 2)) - padRadius : null
     const outside = discD !== null ? Math.max(0, discD) : Math.hypot(dxIn, dzIn)
     const inside = discD !== null ? -discD : Math.min(a.head.x - t.x, t.x + t.w - a.head.x, a.head.z - t.y, t.y + t.h - a.head.z)
     // a dashed / dotted lit line: its centreline every 0.5 world px of arc

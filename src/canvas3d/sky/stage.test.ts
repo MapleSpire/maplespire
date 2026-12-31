@@ -74,18 +74,18 @@ function recordingRenderer(render: Parameters<typeof createSkyStage>[0]['render'
 }
 
 it('redraws a paused landscape on the same frame as its new palette, without advancing the clouds', () => {
-  const painted: { neon: number; drift: number }[] = []
+  const painted: { neon: number; night: number; drift: number }[] = []
   const renderer = recordingRenderer(scene => {
     const quad = scene.children[0]
     if (!(quad instanceof THREE.Mesh) || quad.material.name !== 'sky-world') return
     const uniforms = quad.material.uniforms
-    painted.push({ neon: uniforms.uStyleTo.value.z, drift: uniforms.uDrift.value })
+    painted.push({ neon: uniforms.uStyleTo.value.z, night: uniforms.uStyleTo.value.x, drift: uniforms.uDrift.value })
   })
   // Only record the fullscreen passes. No GPU or pixel readback in this test.
   const stage = createSkyStage(renderer, new THREE.Scene(), eye(66, 0), 'low')
   const director = createDirector('daylight', false, false)
-  const draw = (theme: 'daylight' | 'neon', still: boolean) => {
-    const d = director.advance(theme, false, 0.1, still, false)
+  const draw = (theme: 'daylight' | 'neon', still: boolean, dark = false) => {
+    const d = director.advance(theme, dark, 0.1, still, false)
     const shot: SkyShot = {
       ...d, grow: d.rise, still, dt: 0.1, time: 0, pointer: null, landscape: true,
       center: { x: 0, z: 0 }, scale: 1, street: 1, half: { x: 6, z: 6 }, open: 1, page: new THREE.Color(),
@@ -96,13 +96,55 @@ it('redraws a paused landscape on the same frame as its new palette, without adv
   try {
     draw('daylight', true)
     draw('neon', true)
-    expect(painted).toEqual([{ neon: 0, drift: 0 }, { neon: 1, drift: 0 }])
+    expect(painted).toEqual([{ neon: 0, night: 0.05, drift: 0 }, { neon: 1, night: 0, drift: 0 }])
     draw('neon', true)
     expect(painted).toHaveLength(2)
+    draw('neon', true, true)
+    expect(painted[2]).toEqual({ neon: 1, night: 1, drift: 0 })
+    draw('neon', true)
+    expect(painted[3]).toEqual(painted[1])
     draw('daylight', false)
     expect(painted.at(-1)?.drift).toBeCloseTo(0.1)
   } finally {
     stage.dispose()
+  }
+})
+
+it('replants around a drop without replacing buildings, including after a bare board', () => {
+  const renderer = { ...recordingRenderer(() => {}), getSize: (v: THREE.Vector2) => v.set(800, 500) }
+  const sky = new SkyWorld(renderer, new THREE.Scene(), eye(66, 0), 'low', 'neon', true, false)
+  const board = boardFor({ cx: 0, cz: 0, width: 600, height: 400 })
+  const rect = { x: -200, y: 0, w: 160, h: 120 }
+  const node = { id: 'api', kind: 'block' as const, rect, baseY: 0, height: 50, floors: 2, radius: 0, external: false, hub: false, strength: 1 }
+  const parks = { seed: 1, parks: 1, bare: false }
+  const empty = { ...parks, bare: true, parks: 0 }
+  const drop = {
+    taken: [{ ...rect, x: 80 }],
+    lines: [[{ x: -200, z: 0 }, { x: 80, z: 0 }]],
+  }
+  const geometry = (name: string) => (sky.group.getObjectByName(name) as THREE.Mesh).geometry
+  const positions = () => geometry('sky-grounds').getAttribute('position').array
+  try {
+    sky.compose({ theme: 'neon', board, nodes: [node], taken: [rect], names: [], lines: [], ...parks })
+    const buildings = geometry('sky-buildings'), contact = geometry('sky-contact')
+    const initial = positions()
+    sky.move(node.id, 80, 0, 0)
+    expect(sky.replant([], parks, drop)).toBe(true)
+    const moved = positions()
+    expect(moved).not.toEqual(initial)
+    expect(sky.replant([], parks)).toBe(false)
+    expect(sky.replant([], empty)).toBe(true)
+    const bare = positions()
+    expect(sky.replant([], empty, { taken: [rect], lines: [] })).toBe(false)
+    expect(positions()).toBe(bare)
+    expect(sky.replant([], parks)).toBe(true)
+    expect(positions()).toEqual(initial)
+    expect(geometry('sky-buildings')).toBe(buildings)
+    expect(geometry('sky-contact')).toBe(contact)
+    sky.compose({ theme: 'neon', board, nodes: [{ ...node, rect: drop.taken[0] }], names: [], ...drop, ...parks })
+    expect(positions()).toEqual(moved)
+  } finally {
+    sky.dispose()
   }
 })
 

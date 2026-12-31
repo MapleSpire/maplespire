@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { useThemeNoticeStore } from '../../stores/themeNoticeStore'
 import { EditorToolPill } from './EditorToolPill'
+import { DiagramHoverCard, type DetailReceiver } from './DiagramHoverCard'
 
 const mocks = vi.hoisted(() => ({
   setToolMode: vi.fn(),
@@ -117,6 +118,21 @@ beforeEach(() => {
 })
 
 describe('EditorToolPill loading behavior', () => {
+  it('places hover details below the tools and notices, including after a change of target', () => {
+    const receiver: { current: DetailReceiver | null } = { current: null }
+    render(<><EditorToolPill /><DiagramHoverCard receiver={receiver} /></>)
+    const stack = screen.getAllByRole('status')[0].parentElement!
+    act(() => receiver.current!({ title: 'Index', type: 'store', label: 'Searches permits', technology: 'Elasticsearch' }))
+    const card = screen.getByTestId('diagram-hover-card')
+    expect(stack.contains(card)).toBe(true)
+    expect(stack.classList.contains('top-full')).toBe(true)
+    expect(card.textContent).toMatch(/^Index.*store · ElasticsearchSearches permits$/)
+    act(() => receiver.current!({ title: 'API → Index', description: 'Retrieves results', technology: 'HTTPS' }))
+    expect(card.textContent).toBe('API → IndexHTTPSRetrieves results')
+    act(() => receiver.current!(null))
+    expect(screen.queryByTestId('diagram-hover-card')).toBeNull()
+  })
+
   it('carries the places where a new version, a lost part, a refused undo and a stopped theme are said', () => {
     render(<EditorToolPill />)
     const places = screen.getAllByRole('status')

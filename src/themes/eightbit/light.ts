@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../../skins/types'
+import { perspectiveBar } from '../perspectives'
 import type { ConnectionAnimationColors } from '../../skins/connectionAnimation'
 
 /** 8-Bit Retro — the NES quartet the theme paints its objects with. */
@@ -230,31 +231,10 @@ export const eightBitSkin: SkinConfig = {
     styleColor: '#E4000F',
     text: '#ffffff',
   },
-  bottomBar: {
-    height: 6,
-    cornerRadius: 0,
-    opacity: 1,
-    technology: {
-      React: '#0058F8',
-      'Node.js': '#44C52C',
-      'Socket.io': '#606060',
-      'Firebase Auth': '#F8B800',
-      S3: '#FF5722',
-      PostgreSQL: '#9B59B6',
-      Redis: '#E4000F',
-      'Pub/Sub': '#0058F8',
-      Go: '#00ADD8',
-      'Cloud Scheduler': '#F8B800',
-    },
-    status: {
-      live: '#44C52C',
-      draft: '#808080',
-      down: '#E4000F',
-      unstable: '#F8B800',
-    },
-    tagColorMode: 'theme',
-    tagColors: ['#E4000F', '#0058F8', '#F8B800', '#44C52C', '#9B59B6', '#FF5722'],
-  },
+  bottomBar: perspectiveBar(
+    ['#B86700', '#007D90', '#D01235', '#078446', '#7437CC', '#D64900', '#0058F8', '#545279'],
+    { span: 0.46, inset: 5, height: 6, outline: '#FFFFFF' }, 0, 6,
+  ),
   connectionAnimation: EIGHTBIT_ANIM,
   // 3D board: pixel-art day sky (equirect, meta.assets of the eightbit theme
   // plugin) + a dithered floor tile — the Minecraft-like voxel read.

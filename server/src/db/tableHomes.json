@@ -573,6 +573,14 @@
       "home": "GLOBAL",
       "why": "Technology catalogue, per org; read-model joins into ro_* are inventoried couplings."
     },
+    "theme_activity": {
+      "home": "GLOBAL",
+      "why": "One action per user for the shared gallery, independent of any workspace."
+    },
+    "theme_revisions": {
+      "home": "GLOBAL",
+      "why": "Publication history belongs to the platform-wide theme catalogue."
+    },
     "theme_plugins": {
       "home": "GLOBAL",
       "why": "Sharing, themes and legacy tables, keyed by link/org/client, not by workspace."

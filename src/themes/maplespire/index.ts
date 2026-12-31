@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { illustratedTheme, symbol, type CardHeader, type CardIllustration } from '../illustration'
+import { perspectiveBar } from '../perspectives'
 import { box, line, paint, shadow } from '../ink'
 import { stoneDark } from '../stoneDark'
 import { stoneLight } from '../stoneLight'
@@ -28,6 +29,7 @@ function header(w: number, h: number): CardHeader | undefined {
 
 const artwork: CardIllustration = {
   kind: 'maplespire',
+  motion: () => ({ rim: '#ffffff', glow: 6, trail: true, rate: { pulse: 0.8, strands: 0.85 } }),
   light: {
     bg: '#e7e6e2',
     grid: '#c6c1b8',
@@ -70,17 +72,17 @@ const artwork: CardIllustration = {
   icon(c, id, x, y, s, _dark, ink) {
     symbol(c, id, x, y, s, ink, false, 1.8)
   },
-  face(id, dark) {
-    const hot = id === 'api'
+  face(type, dark) {
+    const hot = type === 'system'
     const sub = hot ? '#e0dbd2' : dark ? '#b4afa7' : '#56524c'
     return {
       text: hot ? '#ffffff' : dark ? '#f2f0ec' : '#1e1d1b',
       sub,
-      accent: hot ? '#ffae74' : id === 'sql' ? sub : dark ? '#e89456' : '#b85e26',
+      accent: hot ? '#ffae74' : type === 'store' ? sub : dark ? '#e89456' : '#b85e26',
     }
   },
-  plate(c, id, w, h, dark, fast) {
-    const hot = id === 'api'
+  plate(c, type, w, h, dark, fast) {
+    const hot = type === 'system'
     const stroke = hot ? (dark ? '#e89456' : '#1e1d1b') : dark ? '#49433c' : '#d6d1c9'
     if (!fast) shadow(c, dark ? '#0000004d' : '#3a362f1a', 10, 4)
     box(c, 0, 0, w, h, 13, hot ? '#27231f' : dark ? '#211f1c' : '#ffffff', stroke, hot ? 1.7 : 1)
@@ -88,7 +90,7 @@ const artwork: CardIllustration = {
     const layout = header(w, h)
     if (!layout) return
     const { pad, side, separator } = layout
-    const tile = hot ? '#503322' : id === 'sql' ? (dark ? '#322e2a' : '#f1efeb') : dark ? '#34251a' : '#fbf1e8'
+    const tile = hot ? '#503322' : type === 'store' ? (dark ? '#322e2a' : '#f1efeb') : dark ? '#34251a' : '#fbf1e8'
     box(c, pad, pad, side, side, 10, tile)
     line(c, [pad, separator, w - pad, separator], hot ? '#50473d' : dark ? '#3b362f' : '#eceae6', 1)
   },
@@ -109,7 +111,13 @@ const identity = {
   description: 'Warm stone cards with coral line icons, left-aligned titles and a separate description area.',
 }
 export const mapleSpireDefinition = illustratedTheme(
-  { ...stoneLight, ...identity },
-  { ...stoneDark, ...identity },
+  { ...stoneLight, ...identity, bottomBar: perspectiveBar(
+    ['#A36A01', '#16787B', '#C53B40', '#267941', '#8D4DA2', '#C45F20', '#3869A0', '#6C645C'],
+    { span: 0.55, inset: 4, height: 6, outline: '#FFFCF6' }, 6,
+  ) },
+  { ...stoneDark, ...identity, bottomBar: perspectiveBar(
+    ['#F6BB60', '#6BD2C2', '#F58078', '#98D696', '#D7A1DC', '#F29758', '#8DBCE5', '#CFC7BD'],
+    { span: 0.55, inset: 4, height: 6, outline: '#1C1917' }, 6,
+  ) },
   artwork,
 )

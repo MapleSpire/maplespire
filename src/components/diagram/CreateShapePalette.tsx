@@ -20,7 +20,9 @@ import { useUIStore } from '../../stores/uiStore'
 import { aiAssistBeside, leftPanelBeside, rightPanelBeside } from '../../lib/sidePanels'
 import { useModelStore } from '../../stores/modelStore'
 import type { C4Type } from '../../types'
-import { defaultShapeSize } from '../../lib/shapeDefaults'
+import { readActiveTheme } from '../../themes/active'
+import { canvasVariant } from '../../themes/registry'
+import { diagramShapeSize } from '../../themes/shapeSize'
 
 /**
  * The floating "Create" palette — the relocated "Or create new" quick-add grid,
@@ -261,12 +263,13 @@ function QuickAddTile({ type, label }: { type: C4Type | 'group'; label: string }
       store.addGroupToDiagram(id)
       store.selectGroup(id)
     } else {
+      const shape = { type, name: t('diagramChrome.createPalette.defaultName.other', { type }) }
+      const art = useUIStore.getState().canvasViewMode === '2d' ? canvasVariant(readActiveTheme().skin)?.art : '3d'
       const id = store.addObject({
-        type,
-        name: t('diagramChrome.createPalette.defaultName.other', { type }),
+        ...shape,
         description: '',
         position: { x: 200 + Math.random() * 100, y: 200 + Math.random() * 100 },
-        size: defaultShapeSize(),
+        size: diagramShapeSize(art, shape),
         tagAssignments: {},
         tagOrder: [],
         links: [],

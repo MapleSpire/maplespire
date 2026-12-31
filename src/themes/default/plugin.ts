@@ -59,6 +59,10 @@ const RING = 4 // DS focus ring width: box-shadow 0 0 0 4px
 const RING_ALPHA = 0.15 // accent @ 15%
 
 export const cleanTheme = defineTheme({
+  connectionMotion: {
+    light: { signal: '#d97a3d', rim: '#fffaf4', glow: 3, trail: false },
+    dark: { signal: '#e89456', rim: '#fffaf4', glow: 4, trail: false },
+  },
   meta: { id: stoneLight.id, name: stoneLight.name, version: '1.0.0', trust: 'official' },
 
   object: {

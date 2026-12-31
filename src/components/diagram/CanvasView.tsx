@@ -86,7 +86,7 @@ import { CommentComposer } from '../comments/CommentComposer'
 import type { C4Object, C4Type, Comment, Connection, Group, SelectedItem } from '../../types'
 import type { Scene3D } from '../../canvas3d'
 import { useEpochOverridesStore } from '../../stores/epochOverridesStore'
-import { defaultShapeSize } from '../../lib/shapeDefaults'
+import { diagramShapeSize } from '../../themes/shapeSize'
 
 // The 2D engine is fed through the SAME `filterAndMergeDiagramData` as the 3D
 // view, the share viewer and the image exporters (src/lib/viewLayouts.ts):
@@ -1092,8 +1092,15 @@ export function CanvasView() {
     if (fitRequestId === 0) return
     const engine = engineRef.current
     if (!engine) return
-    const keepMovedView = useUIStore.getState().fitKeepsMovedView
+    const { fitKeepsMovedView: keepMovedView, canvasViewMode: view } = useUIStore.getState()
     requestAnimationFrame(() => {
+      if (useUIStore.getState().canvasViewMode !== view) return
+      if (view === '3d') {
+        const scene = scene3dRef.current
+        if (keepMovedView && scene?.isCameraDirty()) return
+        fitActiveCanvas(view, engine, scene, viewportInsetsRef.current, setZoom)
+        return
+      }
       const now = engine.getViewport()
       const fitted = fittedViewportRef.current
       if (keepMovedView && !(fitted && now.x === fitted.x && now.y === fitted.y && now.scale === fitted.scale)) return
@@ -1471,6 +1478,7 @@ export function CanvasView() {
 
       const diagram = useModelStore.getState().getCurrentDiagram()
       if (!diagram || isReadonly) return
+      const art = canvasViewMode === '2d' ? canvasVariant(resolvedSkin)?.art : '3d'
 
       if (item.type === 'existing' && item.id) {
         const store = useModelStore.getState()
@@ -1489,13 +1497,13 @@ export function CanvasView() {
           }
         }
         if (obj) {
-          store.moveObject(item.id, {
-            x: worldPos.x - obj.size.width / 2,
-            y: worldPos.y - obj.size.height / 2,
-          })
-          if (!diagram.objectIds.includes(item.id)) {
-            store.addObjectToDiagram(item.id)
-          }
+          const present = diagram.objectIds.includes(item.id)
+          const boardSize = canvasViewMode === '3d' ? diagram.layouts3d?.[item.id]?.size : undefined
+          const size = present ? boardSize ?? diagram.layouts?.[item.id]?.size ?? obj.size : diagramShapeSize(art, obj, obj.size)
+          const position = { x: worldPos.x - size.width / 2, y: worldPos.y - size.height / 2 }
+          if (!present) store.addObjectToDiagram(item.id)
+          if (!present && size !== obj.size) store.resizeObjectsBatch([{ id: item.id, position, size }])
+          else store.moveObject(item.id, position)
           store.selectObjects([item.id])
         } else if (grp) {
           const gw = grp.size?.width ?? 200
@@ -1524,12 +1532,13 @@ export function CanvasView() {
           useModelStore.getState().addGroupToDiagram(id)
           useModelStore.getState().selectGroup(id)
         } else {
+          const shape = { type: item.c4Type, name: `New ${item.c4Type}` }
+          const size = diagramShapeSize(art, shape)
           const id = useModelStore.getState().addObject({
-            type: item.c4Type,
-            name: `New ${item.c4Type}`,
+            ...shape,
             description: '',
-            position: { x: worldPos.x - 80, y: worldPos.y - 50 },
-            size: defaultShapeSize(),
+            position: { x: worldPos.x - size.width / 2, y: worldPos.y - size.height / 2 },
+            size,
             tagAssignments: {},
             tagOrder: [],
             links: [],
@@ -1566,7 +1575,7 @@ export function CanvasView() {
       onPointerLeave={() => publishDiagramCursor(null)}
     >
       {canvasViewMode === '2d' && currentDiagram?.detailsOnHover === true && (
-        <DiagramHoverCard key={currentDiagram.id} receiver={detailReceiver} left={viewportInsets.left} right={viewportInsets.right} />
+        <DiagramHoverCard key={currentDiagram.id} receiver={detailReceiver} />
       )}
       <canvas
         ref={canvasRef}

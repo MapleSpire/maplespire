@@ -23,4 +23,10 @@ export const neonColors = {
   card: '#132c3a',
   grid: '#194550',
   ink: '#f6fcff',
+  roof: '#24394a',
+  sunrise: {
+    zenith: '#6dd5fd', horizon: '#fff7ee', halo: '#ff946c', sun: '#fff4df',
+    lit: '#f5fcff', shade: '#9dcedf', deep: '#557ca6', haze: '#b3e5f6',
+  },
+  ceramic: { roof: '#103352', glass: '#153451', ground: '#aed1de', seam: '#00cadd' },
 } as const

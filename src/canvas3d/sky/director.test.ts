@@ -26,6 +26,20 @@ function settle(director: ReturnType<typeof createDirector>, theme: SkyTheme, da
 }
 
 describe('the director of the sky', () => {
+  it('changes the hour within Neon City without changing the district or replaying the build', () => {
+    const director = createDirector('neon', false, false)
+    const dawn = director.advance('neon', false, 0, false, false)
+    expect(dawn.sun).toEqual([-21, 5])
+    expect(dawn.next.colors.zenith.getHexString()).toBe('6dd5fd')
+    const wave = director.advance('neon', true, 0, false, false)
+    expect(wave).toMatchObject({ waving: true, previous: 'neon', theme: 'neon', build: 1.3 })
+    expect(wave.mood.levels).toMatchObject({ neon: 1, night: 0 })
+    expect(wave.next.levels).toMatchObject({ neon: 1, night: 1 })
+    expect(settle(director, 'neon', true)).toBeCloseTo(2.3, 1)
+    expect(director.advance('neon', true, 0, false, false).sun).toEqual([4, 7])
+    expect(director.advance('neon', false, 0, true, false)).toMatchObject({ waving: false, sun: [-21, 5] })
+  })
+
   it('keeps the paper and blue finishes when a wave changes the hour', () => {
     for (const theme of ['sketch', 'atlas'] as const) {
       const director = createDirector(theme, false, false)

@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../../skins/types'
+import { perspectiveBar } from '../perspectives'
 import type { ConnectionAnimationColors } from '../../skins/connectionAnimation'
 
 /** C4 Model — the notation's own blue ladder (Person → Component) plus the
@@ -272,31 +273,10 @@ export const c4Skin: SkinConfig = {
     styleColor: '#7C3AED',
     text: '#FFFFFF',
   },
-  bottomBar: {
-    height: 4,
-    cornerRadius: 8,
-    opacity: 1,
-    technology: {
-      React: '#61DAFB',
-      'Node.js': '#339933',
-      'Socket.io': '#010101',
-      'Firebase Auth': '#FFCA28',
-      S3: '#FF9900',
-      PostgreSQL: '#336791',
-      Redis: '#DC382D',
-      'Pub/Sub': '#4285F4',
-      Go: '#00ADD8',
-      'Cloud Scheduler': '#4285F4',
-    },
-    status: {
-      live: '#22C55E',
-      draft: '#94A3B8',
-      down: '#EF4444',
-      unstable: ACCENT,
-    },
-    tagColorMode: 'original',
-    tagColors: [],
-  },
+  bottomBar: perspectiveBar(
+    ['#BA5903', '#007D86', '#D43A59', '#08805D', '#6B44C1', '#C14908', '#165AB2', '#576D88'],
+    { span: 0.56, inset: 5, height: 7, outline: '#E7F6FF' }, 8,
+  ),
   connectionAnimation: C4_ANIM,
   three: {
     board: { home: 'sky', scenery: 'atlas', town: 'blueprint' },

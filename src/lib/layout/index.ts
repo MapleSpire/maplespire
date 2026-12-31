@@ -267,18 +267,21 @@ export async function applyAutoLayout(
 }
 
 // ── 3D board profile ─────────────────────────────────────────────────────────
-// The tilted view foreshortens Y by cos(rx) and lifts card faces/standee drums
+// The tilted view foreshortens Y and lifts card faces/standee drums
 // above their footprints, so a 2D-tuned layout reads cramped and occluded on the
 // board. The ROOT ELK spacing values sit on a tuned cliff (see elkConfig.ts) and
 // MUST NOT be inflated — instead the 3D profile POST-STRETCHES the winning
 // solution vertically: same topology, same crossings, same wrapping; projected
 // through the camera the spacing reads exactly like the 2D layout plus headroom.
 
-/** Vertical stretch for a board tilted by `rxDeg`: 1/cos restores the 2D visual
- * rhythm after foreshortening; ×1.15 adds clearance for lifted faces/drums. */
-export function iso3dVerticalStretch(rxDeg: number): number {
-  const c = Math.cos((rxDeg * Math.PI) / 180)
-  return c > 0.05 ? 1.15 / c : 1.15 / 0.05
+/** A step along the board's Y axis projects partly across the screen when
+ * rotated. Only its depth component is shortened by the tilt. Keep the same
+ * 15% allowance for raised faces without stretching the full step twice. */
+export function iso3dVerticalStretch(rxDeg: number, rzDeg = 0): number {
+  const tilt = (rxDeg * Math.PI) / 180
+  const turn = (rzDeg * Math.PI) / 180
+  const projected = Math.hypot(Math.sin(turn), Math.cos(turn) * Math.cos(tilt))
+  return 1.15 / Math.max(0.05, projected)
 }
 
 /** Stretch a layout solution vertically by `k` (in place on copies): object/group
@@ -314,6 +317,7 @@ export function stretchSolutionVertically(
 export interface CanvasSpace {
   space?: '2d' | '3d'
   cameraRx?: number
+  cameraRz?: number
 }
 
 /** Optimize a single existing diagram (the on-canvas "Auto-layout" button): what to
@@ -324,10 +328,8 @@ export async function optimizeDiagram(
   hint?: Direction,
   opts?: CanvasSpace,
 ): Promise<Pick<LayoutSolution, 'layouts' | 'connPatches'> & { input: Diagram; solution: LayoutSolution }> {
-  // The board draws full labels. Give the search the same input as the quick pass.
-  const input = opts?.space === '3d' && diagram.detailsOnHover ? { ...diagram, detailsOnHover: false } : diagram
-  const solution = await bestLayout(input, ctx, hint)
-  return { ...inSpace(solution, input, opts), input, solution }
+  const solution = await bestLayout(diagram, ctx, hint)
+  return { ...inSpace(solution, diagram, opts), input: diagram, solution }
 }
 
 /** What to write for a solution: `space: '3d'` applies the board profile (vertical
@@ -338,7 +340,7 @@ export function inSpace(
   opts?: CanvasSpace,
 ): Pick<LayoutSolution, 'layouts' | 'connPatches'> {
   if (opts?.space === '3d') {
-    const k = iso3dVerticalStretch(opts.cameraRx ?? 55)
+    const k = iso3dVerticalStretch(opts.cameraRx ?? 55, opts.cameraRz)
     return stretchSolutionVertically(sol.layouts, sol.connPatches, k, new Set(diagram.groupIds))
   }
   return { layouts: sol.layouts, connPatches: sol.connPatches }

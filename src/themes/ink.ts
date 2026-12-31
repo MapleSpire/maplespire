@@ -72,8 +72,8 @@ export function glow(c: Ctx, x: number, y: number, r: number, color: string) {
   oval(c, x, y, r, r, g)
 }
 export function shadow(c: Ctx, color?: string, size = 0, y = 0, x = 0) {
-  const tr = c.getTransform()
-  const scale = Math.hypot(tr.a, tr.b)
+  const tr = c.getTransform?.()
+  const scale = tr ? Math.hypot(tr.a, tr.b) : 1
   c.shadowColor = color || 'transparent'
   c.shadowBlur = (size || 0) * scale
   c.shadowOffsetX = x * scale

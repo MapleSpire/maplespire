@@ -15,39 +15,63 @@
 import { describe, expect, it } from 'vitest'
 import { NodeTable, createAlive } from './alive'
 import { createDirector } from './director'
-import { districtLook, finish, palettes, type Finish, type SkyTheme } from './paints'
+import { districtLook, finish, skyPalette, type Finish, type SkyTheme } from './paints'
 
 describe('the paint of the board', () => {
+  it('sweeps the two Neon City finishes while keeping the selected lettering backing and local paint', () => {
+    const director = createDirector('neon', false, false)
+    const { shared, wear, dispose } = createAlive()
+    const colors = (name: Finish) => [shared.uFrom, shared.uTo].map(u => '#' + u.value[finish[name]].getHexString())
+    try {
+      const nightfall = director.advance('neon', true, .1, false, false)
+      wear(districtLook('neon', true, nightfall), { grid: '#123456' })
+      expect(colors('street')).toEqual(['#385b75', '#060b13'])
+      expect(colors('roof')).toEqual(['#24394a', '#24394a'])
+      expect(colors('grid')).toEqual(['#123456', '#123456'])
+      expect(colors('api')).toEqual(['#fcee0a', '#fcee0a'])
+      const queued = director.advance('neon', false, .1, false, false)
+      wear(districtLook('neon', false, queued))
+      expect(colors('street')).toEqual(['#385b75', '#060b13'])
+      expect(colors('roof')).toEqual(['#103352', '#103352'])
+      const paused = director.advance('neon', false, 0, true, false)
+      wear(districtLook('neon', false, paused))
+      expect(colors('street')).toEqual(['#385b75', '#385b75'])
+      expect(colors('frame')).toEqual(['#f4fcff', '#f4fcff'])
+    } finally {
+      dispose()
+    }
+  })
+
   it('keeps the old streets outside a wave across rebuilds and a second choice, with readable roofs throughout', () => {
     const director = createDirector('daylight', false, false)
     const { shared, wear, dispose } = createAlive()
     const pair = (name: Finish, from: SkyTheme, to: SkyTheme) => {
-      expect('#' + shared.uFrom.value[finish[name]].getHexString()).toBe(palettes[from].finishes[name])
-      expect('#' + shared.uTo.value[finish[name]].getHexString()).toBe(palettes[to].finishes[name])
+      expect('#' + shared.uFrom.value[finish[name]].getHexString()).toBe(skyPalette(from, false).finishes[name])
+      expect('#' + shared.uTo.value[finish[name]].getHexString()).toBe(skyPalette(to, false).finishes[name])
     }
     const roofs = (theme: SkyTheme) => {
       for (const role of ['roof', 'api', 'guest'] as const) pair(role, theme, theme)
     }
     try {
       const studio = director.advance('daylight', false, 0, false, false)
-      wear(districtLook('daylight', studio))
+      wear(districtLook('daylight', false, studio))
       pair('street', 'daylight', 'daylight')
-      wear(districtLook('neon', studio))
+      wear(districtLook('neon', false, studio))
       pair('street', 'daylight', 'neon')
       roofs('neon')
       const first = director.advance('neon', false, .1, false, false)
-      wear(districtLook('neon', first))
+      wear(districtLook('neon', false, first))
       pair('street', 'daylight', 'neon')
-      wear(districtLook('retro', first))
+      wear(districtLook('retro', false, first))
       pair('street', 'daylight', 'neon')
       roofs('retro')
       const second = director.advance('retro', false, 1, false, false)
       expect(second.started).toBe(true)
-      wear(districtLook('retro', second))
+      wear(districtLook('retro', false, second))
       pair('street', 'neon', 'retro')
       roofs('retro')
       const stopped = director.advance('retro', false, 0, true, false)
-      wear(districtLook('retro', stopped))
+      wear(districtLook('retro', false, stopped))
       pair('street', 'retro', 'retro')
     } finally {
       dispose()

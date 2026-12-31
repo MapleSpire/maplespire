@@ -64,6 +64,8 @@ export const skinSchema = {
     height: 'number', cornerRadius: 'number', opacity: 'number', technology: 'colorMap',
     status: { live: 'color', draft: 'color', down: 'color', unstable: 'color' },
     tagColorMode: 'string', tagColors: ['color'],
+    'categoryColors?': ['color'],
+    'indicator?': { span: 'number', inset: 'number', height: 'number', outline: 'color', 'reserveEnd?': 'number' },
   },
   renderStyle: {
     'solidExternal?': 'boolean', 'actorShape?': 'string', 'pixelSize?': 'number', 'monochrome?': 'boolean',

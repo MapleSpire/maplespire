@@ -14,9 +14,11 @@
 
 import { symbol, type Illustration } from '../illustration'
 import { blueprint } from './scene'
+import { blueprintStore } from './blueprint'
 
 export const artwork: Illustration = {
   kind: 'c4',
+  motion: () => ({ rim: '#ffffff', glow: 6, trail: true }),
   light: {
     bg: '#eff8ff',
     grid: '#c2dcf3',
@@ -41,6 +43,12 @@ export const artwork: Illustration = {
   titleSize: 20,
   groupSize: 14,
   radius: 8,
+  storeGeometry: blueprintStore,
+  face(type) {
+    return type === 'component'
+      ? { text: '#0b2545', sub: '#12345a', accent: '#103861' }
+      : { text: '#ffffff', sub: '#e1f9ff', accent: '#edfaff' }
+  },
   scene: blueprint,
   icon(c, id, x, y, s, _dark, ink) {
     symbol(c, id, x, y, s, ink, false, 1.74)

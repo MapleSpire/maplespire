@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { contrastRatio } from '../../lib/colorMath'
 import { createAlive } from './alive'
-import { districtLook, finish, finishNames, palettes, roofPaint, skyPalette, skyThemeKey } from './paints'
+import { districtLook, finish, finishNames, labelPaint, palettes, roofPaint, skyPalette, skyThemeKey } from './paints'
 
 describe('district paints', () => {
   it('resolves roofs, cables and platforms together, independently of declaration order', () => {
@@ -29,6 +29,15 @@ describe('district paints', () => {
       const palette = skyPalette(scenery)
       expect(palette).toBe(palettes[scenery ?? 'daylight'])
       expect(palette).toMatchObject({ id, finishes: { roof }, wires: { signal }, platformOpacity: opacity })
+    }
+  })
+
+  it('keeps type and cable lettering legible by day and night', () => {
+    for (const theme of ['daylight', 'neon', 'atlas', 'sketch', 'retro'] as const) {
+      for (const dark of [false, true]) {
+        const { bg, text } = labelPaint(theme, dark)
+        expect(contrastRatio(text, bg)).toBeGreaterThanOrEqual(7)
+      }
     }
   })
 
@@ -47,17 +56,17 @@ describe('district paints', () => {
     expect(new Set(finishNames).size).toBe(finishNames.length)
     for (const scenery of ['neon', 'sketch', undefined, 'atlas', 'retro'] as const) {
       const theme = skyThemeKey(scenery)
-      wear(districtLook(theme))
+      wear(districtLook(theme, true))
       for (const name of finishNames) {
         const color = shared.uTo.value[finish[name]]
         expect('#' + color.getHexString()).toBe(palettes[theme].finishes[name])
       }
     }
-    wear(districtLook('sketch'), { grid: '#123456', ground: '#789abc' })
+    wear(districtLook('sketch', true), { grid: '#123456', ground: '#789abc' })
     expect(shared.uTo.value[finish.grid].getHexString()).toBe('123456')
     expect(shared.uGridTo.value.getHexString()).toBe('123456')
     expect(shared.uQuiet.value.getHexString()).toBe('789abc')
-    wear(districtLook('sketch'))
+    wear(districtLook('sketch', true))
     expect('#' + shared.uTo.value[finish.grid].getHexString()).toBe(palettes.sketch.finishes.grid)
   })
 })

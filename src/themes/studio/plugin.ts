@@ -12,12 +12,15 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { type Picture, type CardIllustration } from '../illustration'
+import { type Glyph, type CardIllustration } from '../illustration'
 import { studio } from './scene'
 import { type Ctx, box, paint, grad, oval, shadow } from '../ink'
 
-export const accents = { web: '#477bdd', mobile: '#9160d1', api: '#fa6a30', sql: '#0b9a8c', worker: '#ec9a22' }
-function enamel(c: Ctx, id: Picture, x: number, y: number, s: number) {
+export const accents = {
+  web: '#477bdd', mobile: '#9160d1', api: '#fa6a30', sql: '#0b9a8c', worker: '#ec9a22',
+  actor: '#df6c52', system: '#477bdd', component: '#9160d1',
+}
+function enamel(c: Ctx, id: Glyph, x: number, y: number, s: number, dark: boolean) {
   c.save()
   c.translate(x, y)
   c.scale(s / 64, s / 64)
@@ -28,11 +31,31 @@ function enamel(c: Ctx, id: Picture, x: number, y: number, s: number) {
     api: ['#ffc17c', '#bf3815'],
     sql: ['#74f4da', '#04635e'],
     worker: ['#ffdd70', '#bf5217'],
+    actor: ['#ffbe92', '#a32d36'],
+    system: ['#97cfff', '#2242ac'],
+    component: ['#dbbbff', '#503096'],
   }[id]
   const face = grad(c, -24, 45, light, main, deep)
   const rim = '#ffffffac'
   shadow(c, deep + '52', 9, 6)
-  if (id === 'web') {
+  if (id === 'actor') {
+    paint(c, 'M-27 24Q-26 4 0 4T27 24Q27 30 20 30H-20Q-27 30-27 24Z', deep)
+    shadow(c)
+    paint(c, 'M-27 21Q-26 1 0 1T27 21Q27 27 20 27H-20Q-27 27-27 21Z', grad(c, 1, 28, light, main), rim, 1.4)
+    oval(c, 0, -11, 16, 16, deep)
+    oval(c, 0, -14, 16, 16, grad(c, -30, 32, '#ffe3cc', light, main), rim, 1.4)
+  } else if (id === 'system') {
+    paint(c, 'M0 -30L27 -16V15L0 31L-27 15V-16Z', deep)
+    shadow(c)
+    paint(c, 'M-27 -16L0 -30L27 -16L0 -1Z', grad(c, -30, 30, '#e4f6ff', light), rim, 1.3)
+    paint(c, 'M-27 -16L0 -1V28L-27 13Z', grad(c, -16, 44, light, main), rim, 1.3)
+    paint(c, 'M27 -16L0 -1V28L27 13Z', grad(c, -16, 44, main, deep), rim, 1.3)
+  } else if (id === 'component') {
+    box(c, -18, -25, 46, 55, 7, deep)
+    shadow(c)
+    box(c, -18, -28, 46, 55, 7, face, rim, 1.4)
+    for (const dy of [-17, 5]) box(c, -29, dy, 25, 12, 3, '#f3eaff', rim, 1.4)
+  } else if (id === 'web') {
     box(c, -31, -24, 62, 49, 8, deep)
     shadow(c)
     box(c, -31, -27, 62, 49, 8, face, rim, 1)
@@ -55,7 +78,7 @@ function enamel(c: Ctx, id: Picture, x: number, y: number, s: number) {
     paint(c, code, null, deep, 9)
     c.translate(0, -3)
     shadow(c)
-    paint(c, code, null, '#fffcef', 8)
+    paint(c, code, null, dark ? '#fffcef' : main, 8)
   } else if (id === 'sql') {
     for (const yy of [10, -4, -18]) {
       c.save()
@@ -98,6 +121,7 @@ function enamel(c: Ctx, id: Picture, x: number, y: number, s: number) {
 
 export const artwork: CardIllustration = {
   kind: 'studio',
+  motion: () => ({ rim: '#ffffff', glow: 6, trail: true }),
   light: {
     bg: '#f4f3ef',
     grid: '#d6d3d0',
@@ -106,7 +130,7 @@ export const artwork: CardIllustration = {
     paper: '#ffffff',
     group: '#414453',
     accent: '#d8541f',
-    signal: '#fb722e',
+    signal: '#fe7634',
   },
   dark: {
     bg: '#1e2027',
@@ -116,7 +140,7 @@ export const artwork: CardIllustration = {
     paper: '#282935',
     group: '#dcddea',
     accent: '#ff9d68',
-    signal: '#ff9041',
+    signal: '#fe7634',
   },
   title: 'Inter',
   titleSize: 22,
@@ -126,16 +150,16 @@ export const artwork: CardIllustration = {
   labelRadius: 13,
   icon: enamel,
   plateIcon: (w, h) => ({ x: w / 2, y: h * 0.31, size: Math.min(w * 0.46, h * 0.405, 92) }),
-  face(id, dark) {
-    const hot = id === 'api'
+  face(type, dark) {
+    if (type === 'system') return { text: '#271406', sub: '#271406', accent: '#371b0c' }
     return {
-      text: hot || dark ? '#fffdfc' : '#252733',
-      sub: hot ? '#fff7f0' : dark ? '#cccbd7' : '#66636a',
-      accent: hot ? (dark ? '#ffe2a5' : '#9e3612') : dark ? '#ff9d68' : '#c54b1c',
+      text: dark ? '#fffdfc' : '#252733',
+      sub: dark ? '#cccbd7' : '#66636a',
+      accent: dark ? '#ff9d68' : '#c54b1c',
     }
   },
-  plate(c, id, w, h, dark, fast) {
-    const hot = id === 'api',
+  plate(c, type, w, h, dark, fast) {
+    const hot = type === 'system',
       r = Math.min(21, w * 0.11, h * 0.16)
     const fill = hot
       ? grad(c, 0, h, '#ff9455', '#f7723a', '#e45725')

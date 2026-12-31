@@ -162,8 +162,11 @@ describe('3D theme spec sanitizers (plan §8 — community-safe by construction)
 })
 
 describe('themeFor3d (official plugin → sanitized Theme3dSource)', () => {
-  it('default skin has no 3D surface (pure derived palette)', () => {
-    expect(themeFor3d(defaultSkin)).toBeNull()
+  it('the default animation leaves the derived surface palette in place', () => {
+    expect(themeFor3d(defaultSkin)?.connectionMotion?.signal).toBe('#d97a3d')
+    expect(themeFor3d(defaultSkin)?.environment).toBeNull()
+    expect(themeFor3d(defaultSkin)?.motionOnly).toBe(true)
+    expect(themeFor3d({ ...defaultSkin })).toBeNull()
   })
 
   it('keeps Studio dark surfaces on the warm UI ramp', () => {

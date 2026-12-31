@@ -208,8 +208,6 @@ export function ModelViewer3D({
             if (id === null) onClearRef.current()
             else onSelectConnRef.current(id)
           },
-          onObjectMove: () => {},
-          onGroupMove: () => {},
           onObjectOpen: (id) => {
             // Double-click = the 2D tile's expand: drill only when a lower
             // level exists. The path change drives the drill effect below.

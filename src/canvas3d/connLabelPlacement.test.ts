@@ -493,6 +493,19 @@ describe('crowded wires: a label with no free spot is abbreviated, else hidden (
     expect(resolveScreenLabels([{ ...l, forced: true }], [card, ...narrow], GAP).get('q')).toEqual({ state: 'full', text: 'queries', spot: 0 })
   })
 
+  it('moves a protocol clear of a roof and keeps it there on hover or visible when no spot fits', () => {
+    const roof = rect(70, 70, 130, 130)
+    const label: ScreenLabel = {
+      id: 'c', text: 'HTTPS', protocol: true, spots: 2,
+      hullFor: (text, spot) => plate(100 + spot * 200, 100)(text),
+    }
+    const shows = resolveScreenLabels([label], [roof], GAP)
+    expect(shows.get('c')).toEqual({ state: 'full', text: 'HTTPS', spot: 1 })
+    expect(hoverLabel([label], shows, 'c', GAP)).toBe(shows)
+    const blocked = resolveScreenLabels([{ ...label, spots: 1 }], [roof], GAP)
+    expect(blocked.get('c')).toEqual({ state: 'full', text: 'HTTPS', spot: 0 })
+  })
+
   it('every unforced plate it returns is clear of every obstacle and every other plate (randomized)', () => {
     let seed = 7
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)

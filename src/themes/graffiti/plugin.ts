@@ -12,12 +12,12 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { type Picture, type CardIllustration } from '../illustration'
-import { panorama, inkBox } from './scene'
+import { type Glyph, type CardIllustration } from '../illustration'
+import { panorama, inkBox, leaf, leafOutline } from './scene'
 import { type Ctx, paint, line, grad, oval, random, shadow } from '../ink'
 
 // Each icon is drawn in a 64-unit square. Card titles remain real, independent text.
-function hand(c: Ctx, id: Picture, x: number, y: number, s: number, dark: boolean) {
+function hand(c: Ctx, id: Glyph, x: number, y: number, s: number, dark: boolean) {
   c.save()
   c.translate(x, y)
   c.scale(s / 64, s / 64)
@@ -29,7 +29,20 @@ function hand(c: Ctx, id: Picture, x: number, y: number, s: number, dark: boolea
     orange = '#f67c38',
     gold = '#ffc95a'
   const pen = (p: string | Path2D, f: string, w = 2.6) => paint(c, p, f, ink, w)
-  if (id === 'api') {
+  if (id === 'actor') {
+    pen('M-25 24Q-24 3 1 2Q24 3 26 26L-24 28Z', teal)
+    pen('M-15 -13Q-16 -30 0 -29Q16 -29 15 -12Q14 3 0 3Q-16 2 -15 -13Z', gold)
+    paint(c, 'M-8 -17l1 -1M6 -17l1 -1M-6 -10Q0 -5 6 -11M-16 21l3 -6M-10 21l2 -4', null, ink, 2.2)
+  } else if (id === 'system') {
+    pen('M-28 -15L-1 -30L28 -16L1 -1Z', gold)
+    pen('M-28 -15L1 -1L0 30L-27 15Z', orange)
+    pen('M28 -16L1 -1L0 30L27 15Z', teal)
+    paint(c, 'M8 19l6 -13M14 16l6 -13M20 13l4 -9', null, deep, 1.7)
+  } else if (id === 'component') {
+    pen(inkBox(-17, -25, 47, 54, 4), teal)
+    pen(inkBox(-20, -29, 46, 53, 4), white)
+    for (const cy of [-19, 4]) pen(inkBox(-30, cy, 24, 13, 3), orange)
+  } else if (id === 'api') {
     for (const [i, d] of [
       'M-16 -15L-35 1L-16 16L-12 10L-25 1L-11 -10Z',
       'M5 -21L-11 21L-4 22L12 -21Z',
@@ -91,6 +104,11 @@ function hand(c: Ctx, id: Picture, x: number, y: number, s: number, dark: boolea
 
 export const artwork: CardIllustration = {
   kind: 'graffiti',
+  motion: (palette, dark) => ({
+    rim: palette.line, glow: 0, trail: false, rate: { lightning: 0.85, sparkle: 0.8 },
+    scenery: { kind: 'leaves', colors: ['#cd4f22', '#f0a234', '#d66d2d'], ink: dark ? '#281f1b' : '#87451f', outline: leafOutline },
+  }),
+  leaf,
   light: {
     bg: '#fff5df',
     grid: '#ecd7b3',
@@ -119,13 +137,13 @@ export const artwork: CardIllustration = {
   doubleLine: true,
   icon: hand,
   iconScale: { api: 0.68 },
-  face(id, dark) {
-    const hot = id === 'api'
+  face(type, dark) {
+    const hot = type === 'system'
     const text = dark && !hot ? '#fce8bf' : '#382620'
     return { text, sub: hot ? text : dark ? '#ffca91' : '#634531', accent: dark ? '#ffc473' : '#b83f14' }
   },
-  plate(c, id, w, h, dark, fast, name) {
-    const hot = id === 'api',
+  plate(c, type, w, h, dark, fast) {
+    const hot = type === 'system',
       cx = w / 2
     const pen = dark && !hot ? '#fce8bf' : '#382620'
     const paper = hot ? grad(c, 0, h, '#ff9b53', '#fa7437') : dark ? '#37313a' : '#fffbeb'
@@ -134,7 +152,7 @@ export const artwork: CardIllustration = {
     if (!fast) shadow(c, '#3b241f44', 10, 8, 3)
     paint(c, inkBox(5, 6, w, h, 9), back, '#312323', 2.2)
     shadow(c)
-    const rng = random((name ?? id).length)
+    const rng = random(w * 31 + h)
     for (let j = 10; j < w - 1; j += 4 + rng() * 2) line(c, [j, h + 6, j + 9, h - 4], dark ? '#df945399' : '#462521', 1)
     for (let j = 10; j < h - 2; j += 5) line(c, [w - 2, j + 7, w + 5, j], dark ? '#df945399' : '#462521', 1)
     paint(c, shape, paper, pen, 2.45)
@@ -161,8 +179,8 @@ export const artwork: CardIllustration = {
     } else {
       c.save()
       c.translate(cx, h < 140 ? 1 : -1)
-      c.rotate(id === 'mobile' || id === 'sql' ? 0.055 : -0.064)
-      const tape = id === 'web' || id === 'worker' ? '#efbb69' : '#85c2b5'
+      c.rotate(type === 'store' ? 0.055 : -0.064)
+      const tape = type === 'app' ? '#efbb69' : '#85c2b5'
       line(
         c,
         [-29, -7, 29, -7, 27, -4, 30, -1, 27, 2, 29, 7, -29, 7, -27, 4, -30, 2, -28, -1, -30, -4],

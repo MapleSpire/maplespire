@@ -14,6 +14,7 @@
 
 
 import { pointAt, type LineType, type StrokeSegment } from '../canvas/connectionStroke'
+import { neonColors } from '../skins/neonColors'
 import { diagramFonts as font, diagramText } from './diagramText'
 import { box, line, oval, paint, shadow, type Ctx } from './ink'
 import type { Illustration } from './illustration'
@@ -93,7 +94,10 @@ export function drawRoute(
     box(c, x - 5, y - 5, 10, 10, 0, '#ffbb53', color, 3)
   } else {
     const path = curve(segments)
-    if (neon && dark && !fast) shadow(c, color, 9)
+    if (neon && !fast) {
+      if (dark) shadow(c, color, 7)
+      else paint(c, path, null, '#f4fcffcb', bold ? 6.2 : 5)
+    }
     if (kind === 'studio') paint(c, path, null, dark ? '#272835' : '#f9f8f8', 7)
     if (type !== 'solid') c.setLineDash(type === 'dashed' ? [7, 6] : [0.2, 5.2])
     if (sketch) {
@@ -134,12 +138,12 @@ export function drawProtocol(
     diagramText(c, text, 0, 0.6, width, { size: 15.5, ink: color, family: font.mono, weight: 720 })
     return
   }
-  const fill = maple ? (dark ? '#211f1c' : '#fff') : kind === 'cyberpunk' ? (dark ? '#13112e' : '#f4efff')
+  const fill = maple ? (dark ? '#211f1c' : '#fff') : kind === 'cyberpunk' ? (dark ? neonColors.panel : neonColors.sunrise.lit)
     : pixel ? (dark ? '#242049' : '#fffddd') : dark ? '#202935' : '#fff'
   if (studio) shadow(c, '#26264512', 6, 2)
   const border = maple ? (dark ? '#50473d' : '#d6d1c9') : pixel || !/^#[0-9a-f]{6}$/i.test(color)
     ? color : color + (studio ? '55' : 'bb')
-  box(c, -half, -12.5, width, 25, pixel ? 0 : studio ? 13 : 5, fill, border, pixel ? 2.6 : 1.1)
+  box(c, -half, -12.5, width, 25, pixel ? 0 : studio ? 13 : kind === 'cyberpunk' ? 1 : 5, fill, border, pixel ? 2.6 : 1.1)
   shadow(c)
   if (maple) {
     diagramText(c, text, 0, 0, width, { size: 13.1, ink: dark ? '#f2f0ec' : '#3a362f', weight: 620 })

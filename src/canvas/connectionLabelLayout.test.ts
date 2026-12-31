@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  LABEL_OFFSET_LIMIT, LabelPlacer, labelBox, labelCentre, labelSize, settleLabelOffset, storedLabelSpot, type Box, type LabelItem,
+  LABEL_OFFSET_LIMIT, LabelPlacer, detailedLabelWidth, labelBox, labelCentre, labelSize, settleLabelOffset, storedLabelSpot, type Box, type LabelItem,
 } from './connectionLabelLayout'
 
 const ALONG_X = { x: 1, y: 0 }
@@ -33,6 +33,15 @@ const overlap = (a: Box, b: Box) =>
 const placerWith = (...shapes: Box[]) => new LabelPlacer(() => shapes)
 
 describe('labelSize', () => {
+  it('wraps to a narrow gap using the active font and preserves explicit lines and identifiers', () => {
+    const room = detailedLabelWidth({ x: 210, y: 80 }, { x: 100, y: 80 })
+    const paragraph = 'Reads the data and writes the log\n\nworkflow.completed'
+    const size = labelSize(paragraph, s => s.length * 7, room)
+    expect(size.lines).toEqual(['Reads the', 'data and', 'writes the', 'log', '', 'workflow.completed'])
+    expect(size.lines.slice(0, 4).every(s => 7 * s.length + 16 <= room)).toBe(true)
+    expect(labelSize(paragraph, s => s.length * 4, room).lines.length).toBeLessThan(size.lines.length)
+  })
+
   it('is as wide as its longest line and as tall as all of them', () => {
     const one = labelSize('reads', (line) => line.length * 6)
     const two = labelSize('reads\nand writes', (line) => line.length * 6)
@@ -75,6 +84,20 @@ describe('storedLabelSpot', () => {
 })
 
 describe('LabelPlacer', () => {
+  it('moves a stored multiline border away even when the words would just fit', () => {
+    const item = level(400, { gap: 5, size: { width: 160, height: 44 } })
+    const placer = placerWith()
+    const centre = { t: 0.5, offset: 0 }
+    const a = placer.placeStored(item, centre, 'a')
+    const next = level(400, { ...item, pointAt: t => ({ x: t * 400, y: 42 }) })
+    const b = placer.placeStored(next, centre, 'b')
+    expect(a).toEqual(centre)
+    const first = boxOf(item, a)
+    const second = boxOf(next, b)
+    expect(second.y - first.y - first.height).toBeGreaterThanOrEqual(5)
+    expect(placer.boxOf('b')).toEqual(second)
+  })
+
   it('puts a label in the middle of its line when nothing is in the way', () => {
     expect(placerWith().place(level(300))).toEqual({ t: 0.5, offset: 0 })
   })

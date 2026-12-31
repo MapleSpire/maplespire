@@ -19,6 +19,7 @@ import { legibleInk, painted } from '../canvas/legibleInk'
 import { contrastRatio } from '../canvas3d/palette'
 import type { SkinConfig } from '../skins/types'
 import { builtinThemes } from './registry'
+import { artwork as neon, plateColors } from './cyberpunk/plugin'
 
 /** WCAG 2.2: 4.5:1 for text (1.4.3), 3:1 for a line that carries meaning (1.4.11). */
 const TEXT = 4.5
@@ -43,6 +44,20 @@ function tooFaint(pairs: Array<[what: string, ink: string, surface: string, floo
     .filter(([, ink, surface, floor]) => contrastRatio(ink, surface) < floor)
     .map(([what, ink, surface, floor]) => `${what}: ${ink} on ${surface} is ${contrastRatio(ink, surface).toFixed(2)}, needs ${floor}`)
 }
+
+it('keeps Neon City text legible across every face gradient and on both protocol plates', () => {
+  for (const dark of [false, true]) {
+    const palette = dark ? neon.dark : neon.light
+    for (const type of ['app', 'store', 'actor', 'component', 'system'] as const) {
+      const route = neon.connectionInk!(type, dark)
+      expect(tooFaint([['protocol', route, palette.paper, TEXT], ['line', route, palette.bg, LINE]])).toEqual([])
+      const { text, sub, accent } = neon.face(type, dark)
+      for (const surface of plateColors(type, dark)) {
+        expect(tooFaint([['name', text, surface, TEXT], ['details', sub, surface, TEXT], ['icon', accent, surface, LINE]])).toEqual([])
+      }
+    }
+  }
+})
 
 describe.each(skins)('%s', (_name, id, skin) => {
   const { bg } = skin.canvas

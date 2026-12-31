@@ -7,6 +7,7 @@
       "update": "अपडेट",
       "reportTitle": "इस थीम की रिपोर्ट करें",
       "byAuthor": "लेखक {{author}} द्वारा",
+      "publisher": "प्रकाशक #{{publisher}}",
       "theCommunity": "समुदाय द्वारा",
       "removeTitle": "इस थीम को हटाएँ"
     },
@@ -22,7 +23,7 @@
       "loadingGallery": "गैलरी लोड हो रही है…",
       "serverOffline": "गैलरी सर्वर ऑफलाइन है।",
       "startItWith": "इसे इससे शुरू करें",
-      "noThemesYet": "अभी कोई थीम प्रकाशित नहीं हुई है — कृपया \"नमूना प्रकाशित करें\" को आजमाएं।",
+      "noThemesYet": "अभी कोई थीम प्रकाशित नहीं हुई है।",
       "install": "इंस्टॉल करें",
       "installWithPrice": "इंस्टॉल करें · {{price}}",
       "needsNewerApp": "नए संस्करण की आवश्यकता है",

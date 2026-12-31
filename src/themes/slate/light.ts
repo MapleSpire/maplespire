@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../../skins/types'
+import { perspectiveBar } from '../perspectives'
 import type { ConnectionAnimationColors } from '../../skins/connectionAnimation'
 
 /** Slate / Blueprint — cool blues + violets (the theme's accent + app-icon violet). */
@@ -234,31 +235,10 @@ export const slateSkin: SkinConfig = {
     styleColor: '#8B5CF6',
     text: '#ffffff',
   },
-  bottomBar: {
-    height: 4,
-    cornerRadius: 8,
-    opacity: 1,
-    technology: {
-      React: '#61DAFB',
-      'Node.js': '#339933',
-      'Socket.io': '#010101',
-      'Firebase Auth': '#FFCA28',
-      S3: '#FF9900',
-      PostgreSQL: '#336791',
-      Redis: '#DC382D',
-      'Pub/Sub': '#4285F4',
-      Go: '#00ADD8',
-      'Cloud Scheduler': '#4285F4',
-    },
-    status: {
-      live: '#22C55E',
-      draft: '#94A3B8',
-      down: '#EF4444',
-      unstable: '#F97316',
-    },
-    tagColorMode: 'original',
-    tagColors: [],
-  },
+  bottomBar: perspectiveBar(
+    ['#986007', '#00758D', '#C43355', '#087858', '#6941C6', '#C5570C', '#1D63C2', '#54627B'],
+    { span: 0.5, inset: 1, height: 4, outline: '#F8FAFF' }, 4,
+  ),
   connectionAnimation: SLATE_ANIM,
   // the paper board, the brick buildings and the warm light of its 3D view
   three: {

@@ -39,6 +39,26 @@ const off = ({ x, y, z }: THREE.Vector3) => Math.min(
 )
 
 describe('CableSignals', () => {
+  it('switches from a trailing sphere to a stepped cube without changing the route', () => {
+    const wire = route({ index: 1 })
+    const made = signals([wire], 'traveling-dot')
+    const profile = { signal: '#ffda42', glow: 6, rim: '#ffffff', trail: true }
+    made.follow([wire], '#fff', 'traveling-dot', profile)
+    made.update(1, 1)
+    expect(made.lead(1)?.phase).toBeCloseTo(0.81)
+    expect(made.mesh.geometry.type).toBe('SphereGeometry')
+    expect(made.mesh.count).toBe(14)
+    expect(spot(pieces(made)[1]).z).toBeLessThan(spot(pieces(made)[0]).z)
+    made.follow([wire], '#fff', 'traveling-dot', { ...profile, steps: 38, trail: false })
+    made.update(1, 1)
+    expect(made.lead(1)?.phase).toBe(31 / 38)
+    expect(made.mesh.geometry.type).toBe('BoxGeometry')
+    expect(made.mesh.count).toBe(1)
+    made.update(1.5, 1)
+    expect(made.mesh.count).toBe(0)
+    made.dispose()
+  })
+
   it('sends a pearl from the source to the target, on the cable', () => {
     const made = signals([route()], 'traveling-dot')
     let last = -1
