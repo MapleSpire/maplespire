@@ -242,7 +242,7 @@ export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
       {/* Hung from the bar, so that they stay under it when it takes two lines,
           and never lie over each other. First the one that stays: those that
           come and go do not move it. */}
-      <div className="pointer-events-none absolute left-1/2 top-full flex w-max max-w-full -translate-x-1/2 flex-col items-center">
+      <div id="diagram-hover-anchor" className="pointer-events-none absolute left-1/2 top-full flex w-max max-w-full -translate-x-1/2 flex-col items-center">
         <NewVersionBarNotice />
         <IncompleteDiagramNotice diagramId={currentDiagramId} />
         {hint && (

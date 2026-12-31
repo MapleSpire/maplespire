@@ -15,7 +15,7 @@
 import type { TechnologyBearingState } from '../lib/technologyUsage'
 import { firstTechnologyLogo } from '../lib/technologies/shapeIconArtwork'
 import type { IconDefinition } from '../lib/techIcons'
-import { drawSymbol, symbol, type Glyph } from './illustration'
+import { drawSymbol, symbol, typeForGlyph, type Glyph } from './illustration'
 import { ensureContrast, outlineColor } from '../lib/colorMath'
 import { builtinThemes, getThemes, isCommunityTheme } from './registry'
 import type { Theme } from './types'
@@ -130,13 +130,14 @@ export function drawThemeIcon(
 ) {
   const appearance = dark ? 'dark' : 'light'
   const art = theme?.canvas2d?.art
+  const type = typeForGlyph(glyph)
   if (art) {
-    const ink = art.face?.(glyph, dark).accent ?? foreground ?? art[appearance].accent
+    // A detached icon sits on the destination surface, outside its original plate.
+    const ink = art.kind === 'c4' ? foreground ?? art[appearance].accent
+      : art.connectionInk?.(type, dark) ?? art.face?.(type, dark).accent ?? foreground ?? art[appearance].accent
     drawSymbol(ctx, art, glyph, x, y, size, dark, ink)
     return
   }
-  const type =
-    glyph === 'sql' ? 'store' : glyph === 'actor' || glyph === 'system' || glyph === 'component' ? glyph : 'app'
   ctx.save()
   ctx.lineCap = ctx.lineJoin = 'round'
   const ink = theme ? theme[appearance].objects[type].icon : ensureContrast(color, dark ? '#262626' : '#fafafa')

@@ -25,6 +25,20 @@ const path: PathGeometry = {
   segments: [{ x0: 0, y0: 0, cp1x: 80, cp1y: 0, cp2x: 160, cp2y: 40, x1: 240, y1: 40 }],
 }
 
+it('a themed packet follows the curve and uses the same steps as the cable', () => {
+  const layer = new THREE.Group()
+  const motion = { signal: '#ffda42', rim: '#261c40', glow: 0, trail: false, steps: 38 }
+  const effect = buildFlowEffect(
+    { layer, style: 'traveling-dot', dark: true, blobTexture: () => new THREE.Texture(), motion, index: 1 },
+    path, samplePath(path, 24), 3, resolveConnectionAnimation({ connectionAnimation: { color: motion.signal } }),
+  )
+  effect.tick(1000)
+  expect(effect.lastT).toBe(31 / 38)
+  expect(effect.dot!.position.x).toBeCloseTo(240 * 31 / 38)
+  expect(effect.dot!.children).toHaveLength(2)
+  expect((effect.dot!.children[1] as THREE.Mesh).geometry.type).toBe('PlaneGeometry')
+})
+
 it.each([
   ['traveling-dot', 1500], ['sparkle', 1800], ['gradient-flow', 2000],
   ['pulse', 1400], ['neon-dash', 16 / 0.06], ['energy-beam', 1200],

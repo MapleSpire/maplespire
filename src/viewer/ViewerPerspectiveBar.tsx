@@ -30,7 +30,7 @@ import { useCallback, useEffect, useMemo, useState, type MutableRefObject, type 
 import { useTranslation } from 'react-i18next'
 import type { CanvasEngine } from '../canvas/engine/CanvasEngine'
 import { collectDiagramFacetValues, type ManagedPerspective } from '../canvas/facetPerspective'
-import { resolveStatusColor, resolveTeamColor, resolveTechnologyColor } from '../canvas/bottomBarColors'
+import { resolveFacetColor, resolveTagColor } from '../canvas/bottomBarColors'
 import type { Scene3D } from '../canvas3d'
 import { referencedTagSnapshots } from '../lib/tags/assignments'
 import { cn } from '../lib/utils'
@@ -147,7 +147,7 @@ export function ViewerPerspectiveBar({
           id: tag.tagId,
           label: tag.value,
           groupName: tag.groupName,
-          color: tag.color,
+          color: resolveTagColor(tag.tagId, snapshot.model.tags, skin) ?? tag.color,
         }))
         .sort((left, right) => left.label.localeCompare(right.label))
     }
@@ -157,13 +157,9 @@ export function ViewerPerspectiveBar({
       label: active === 'status'
         ? t(`layoutChrome.bottomBar.status.values.${value.id}`, { defaultValue: value.label })
         : value.label,
-      color: active === 'technology'
-        ? resolveTechnologyColor(value.label, skin)
-        : active === 'status'
-          ? resolveStatusColor(value.id as 'live' | 'draft' | 'down' | 'unstable', skin)
-          : resolveTeamColor(value.id),
+      color: resolveFacetColor(active, value, skin),
     }))
-  }, [active, activeTagGroupId, diagramTags, entities.connections, entities.objects, skin, t])
+  }, [active, activeTagGroupId, diagramTags, entities.connections, entities.objects, skin, snapshot.model.tags, t])
 
   const updateRenderers = useCallback((apply: (renderer: CanvasEngine | Scene3D) => void) => {
     if (engineRef.current) apply(engineRef.current)

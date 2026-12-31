@@ -13,6 +13,8 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../../skins/types'
+import { perspectiveBar } from '../perspectives'
+import { neonColors } from '../../skins/neonColors'
 import { CYBERPUNK_ANIM } from './dark'
 
 /**
@@ -40,7 +42,7 @@ export const cyberpunkSkinLight: SkinConfig = {
       scenery: 'neon',
       town: 'neon',
       desk: 'console',
-      backdrop: '#086179',
+      backdrop: neonColors.sunrise.haze,
     },
     // the finish of the cables
     environment: { lighting: { preset: 'studio', material: { roughness: .47, metalness: .1, clearcoat: .36 } } },
@@ -247,31 +249,10 @@ export const cyberpunkSkinLight: SkinConfig = {
     styleColor: '#FF1B6D',
     text: '#FFFFFF',
   },
-  bottomBar: {
-    height: 4,
-    cornerRadius: 0,
-    opacity: 1,
-    technology: {
-      React: '#0E8CA8',
-      'Node.js': '#00A86B',
-      'Socket.io': '#6B7280',
-      'Firebase Auth': '#C77800',
-      S3: '#E8590C',
-      PostgreSQL: '#7C4DFF',
-      Redis: '#D11149',
-      'Pub/Sub': '#0E8CA8',
-      Go: '#0E8CA8',
-      'Cloud Scheduler': '#C77800',
-    },
-    status: {
-      live: '#00A86B',
-      draft: '#9AA3AD',
-      down: '#FF1B6D',
-      unstable: '#E8590C',
-    },
-    tagColorMode: 'theme',
-    tagColors: ['#FF1B6D', '#16C0E0', '#7C4DFF', '#00A86B', '#C77800', '#D11149'],
-  },
+  bottomBar: perspectiveBar(
+    ['#B47000', '#007B9B', '#D0005D', '#008660', '#7443D7', '#D65000', '#1263D8', '#525981'],
+    { span: 0.49, inset: 5, height: 6, outline: '#EFFAFF', reserveEnd: 56 }, 0,
+  ),
   connectionAnimation: CYBERPUNK_ANIM,
   renderStyle: {
     solidExternal: true, // quieter colours, not a fade: see contrast.test.ts

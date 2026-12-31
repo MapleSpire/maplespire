@@ -12,34 +12,16 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-/* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (c) 2026 Olivier Albertini
- *
- * What a roof of the sky world says at each distance. From afar the mark of
- * the technology and the name share the whole roof, the mark being the larger
- * of the two. The type joins them as soon as it can be read; the description
- * comes last and is the first to leave. */
-
 import type { Object3D } from 'three'
 import { TITLE_SIZE, TITLE_STEP } from '../boardType'
 
-/** 0: mark and name. 1: and the type. 2: and the description. */
-export type RoofStage = 0 | 1 | 2
-export const ROOF_STAGES: readonly RoofStage[] = [0, 1, 2]
+/** Every roof shows its type and name. Only the description depends on zoom. */
+export type RoofStage = 0 | 1
+export const ROOF_STAGES: readonly RoofStage[] = [0, 1]
 
-/** Projected capital height before the roof's own scaling, in CSS pixels.
- * Keep details at a board overview. Tiny distant nodes still shed both rows. */
-const TYPE_PX = 2.1
-const DESCRIPTION_PX = 2.9
-// Below this width the extra rows would shrink both the title and the icon
-// to make space for unreadable text, even with a steep viewing angle.
-const DETAIL_WIDTH_PX = 88
-
-/** `capPx` is what a capital of a text of size 1 measures on screen. */
-export function roofStage(capPx: number, typeSize: number, descriptionSize: number, projectedWidth: number): RoofStage {
-  if (projectedWidth < DETAIL_WIDTH_PX) return 0
-  if (descriptionSize * capPx >= DESCRIPTION_PX) return 2
-  return typeSize * capPx >= TYPE_PX ? 1 : 0
+/** `capPx` is the projected cap height of a letter at size 1. */
+export function roofStage(capPx: number, descriptionSize: number, projectedWidth: number): RoofStage {
+  return projectedWidth >= 110 && descriptionSize * capPx >= 4.5 ? 1 : 0
 }
 
 /** A text block, measured at scale 1. */
@@ -94,17 +76,19 @@ export function roofLook(
   content: { icon: boolean; title: Block; description: number; badge: number; descriptionWidth?: number; badgeWidth?: number },
 ): RoofLook {
   const full = Math.max(1, room.bottom - room.top)
-  // Leave 72 units for the mark, name and gutters. Only spend surplus
-  // space on the two small rows, and respect the actual translated widths.
   const scale = Math.max(1, Math.min(1.75, (full - 72) / Math.max(1, content.description + content.badge)))
-  const badgeScale = Math.min(scale, room.width / Math.max(1, content.badgeWidth ?? 1))
+  const badgeScale = Math.min(
+    Math.max(scale, Math.min(2, full / 70)),
+    room.width / Math.max(1, content.badgeWidth ?? 1),
+    full * .28 / Math.max(1, content.badge),
+  )
   const subScale = Math.min(scale, room.width / Math.max(1, content.descriptionWidth ?? 1))
-  const badge = stage >= 1 ? content.badge * badgeScale : 0
-  const under = full - (badge ? badge + GAP : 0)
+  const badge = content.badge * badgeScale
+  const under = full - (badge ? badge + Math.min(GAP, full * .1) : 0)
   const sub = content.description * subScale
-  const description = stage === 2 && under - sub - GAP >= CORE_MIN ? sub : 0
+  const description = stage === 1 && under - sub - GAP >= CORE_MIN ? sub : 0
   const core = Math.max(1, under - (description ? description + GAP : 0))
-  const gap = content.icon ? GAP : 0
+  const gap = content.icon ? Math.min(GAP, core * .1) : 0
   // A larger subtitle needs a distinct title above it.
   const share = content.icon ? Math.max(TITLE_SHARE[rows(content.title) - 1], description && subScale > 1 ? .46 : 0) : 1
   const { sx, sy } = fit(content.title, room.width, (core - gap) * share)
@@ -129,35 +113,15 @@ export function roofLook(
   }
 }
 
-/** The lid of a store: a round roof, with the mark above the name. `z` counts
- * from the centre of a lid of radius `r`. */
-export function lidLook(r: number, title: Block) {
-  const inner = r * 0.94
-  const size = r * [0.84, 0.62, 0.48][rows(title) - 1]
-  // the corners of the mark touch the rim
-  const top = -Math.sqrt(inner * inner - (size * size) / 4)
-  const first = top + size + 2
-  let best = { z: 0, sx: 0, sy: 0 }
-  // a taller name reaches where the lid is narrower: keep the largest letters
-  for (let last = first + 8; last < inner * 0.9; last += 1) {
-    const reach = Math.max(Math.abs(first), last)
-    const found = fit(title, 2 * Math.sqrt(inner * inner - reach * reach), last - first)
-    if (Math.min(found.sx, found.sy) > Math.min(best.sx, best.sy)) best = { z: (first + last) / 2, ...found }
-  }
-  return { icon: { z: top + size / 2, size }, title: best }
-}
-
-/** Keep the existing mark and name at a distance. Up close fit each row
- * inside the narrower of the two chords at its top and bottom edges. */
+/** Each row must fit inside both chords at its top and bottom edges. */
 export function lidDetails(stage: RoofStage, r: number, title: Block, summary: Block, type: Block): RoofLook {
-  if (stage === 0) return { ...lidLook(r, title), description: null, badge: null }
   const inner = r * .94
   const gap = r * .03
   const top = -inner * .95
   const chord = (z: number) => 2 * Math.sqrt(Math.max(0, inner * inner - z * z))
   let bottom = inner * .71
   const row = (block: Block, limit: number) => {
-    const sx = Math.min(1, limit / Math.max(1, block.height), chord(bottom) / Math.max(1, block.width),
+    const sx = Math.min(1.65, limit / Math.max(1, block.height), chord(bottom) / Math.max(1, block.width),
       chord(bottom - limit) / Math.max(1, block.width))
     const height = block.height * sx
     const z = bottom - height / 2
@@ -165,7 +129,7 @@ export function lidDetails(stage: RoofStage, r: number, title: Block, summary: B
     return { z, sx }
   }
   const badge = row(type, r * .29)
-  const description = stage === 2 && summary.height ? row(summary, r * .53) : null
+  const description = stage === 1 && summary.height ? row(summary, r * .53) : null
   const room = bottom - top - gap
   const titleShare = Math.max(TITLE_SHARE[rows(title) - 1], description ? .5 : 0)
   const iconSize = Math.min(chord(top), room * (1 - titleShare))

@@ -7,6 +7,7 @@
       "update": "更新",
       "reportTitle": "举报此主题",
       "byAuthor": "由{{author}}创作",
+      "publisher": "发布者 #{{publisher}}",
       "theCommunity": "社区分享",
       "removeTitle": "移除此主题"
     },
@@ -22,7 +23,7 @@
       "loadingGallery": "正在加载图库…",
       "serverOffline": "图库服务器离线。",
       "startItWith": "使用…启动",
-      "noThemesYet": "尚未发布任何主题——请尝试“发布示例”。",
+      "noThemesYet": "尚未发布任何主题。",
       "install": "安装",
       "installWithPrice": "安装 · {{price}}",
       "needsNewerApp": "需要更新应用程序",

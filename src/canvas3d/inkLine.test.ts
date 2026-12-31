@@ -691,7 +691,8 @@ describe('geometry and material', () => {
     const a = new THREE.MeshBasicMaterial({ color: '#3A362F' })
     const b = new THREE.MeshBasicMaterial({ color: '#FBF4E8' })
     patchInkMaterial(a, u)
-    patchInkMaterial(b, u)
+    const packet = { phase: { value: 0.45 }, color: '#ffda42', rim: '#261c40', trail: false }
+    patchInkMaterial(b, u, packet)
     expect(a.customProgramCacheKey()).toBe(b.customProgramCacheKey())
     const shader = {
       uniforms: {} as Record<string, THREE.IUniform>,
@@ -706,6 +707,11 @@ describe('geometry and material', () => {
     // the soft falloff and the bead sit after the colour is known
     expect(shader.fragmentShader).toContain(`#include <color_fragment>\n${INK_FRAGMENT_COLOR}`)
     expect(shader.uniforms.uInkPhase).toBe(u.uInkPhase)
-    expect(a.customProgramCacheKey()).toBe('connInk-5')
+    b.onBeforeCompile(shader, {} as THREE.WebGLRenderer)
+    expect(shader.uniforms.uInkPhase).toBe(packet.phase)
+    expect(shader.uniforms.uBeadColor.value).toEqual(new THREE.Color(packet.color))
+    expect(shader.uniforms.uBeadRim.value).toEqual(new THREE.Color(packet.rim))
+    expect(shader.uniforms.uBeadTrail.value).toBe(0)
+    expect(a.customProgramCacheKey()).toBe('connInk-6')
   })
 })

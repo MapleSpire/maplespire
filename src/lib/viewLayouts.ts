@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { C4Object, Connection, Diagram, Group } from '../types'
+import { boardSystemSize } from '../themes/shapeSize'
 import { resolveConnectionRouting } from './diagrams/lowerRouting'
 import { parentLookup, withEffectiveScope, type ParentOf } from './diagrams/objectScope'
 
@@ -91,7 +92,10 @@ export function filterAndMergeDiagramData(
     .map((o) => {
       const layout = layoutOf(o.id)
       const placed = layout ? { ...o, position: layout.position, size: layout.size } : o
-      return withEffectiveScope(placed, diagram, lookup)
+      // Resolve legacy system cards for the board only, including 3D forks
+      // that copied an old 2D size. Keep the saved placement untouched.
+      const size = use3d ? boardSystemSize(placed, placed.size) : placed.size
+      return withEffectiveScope(size === placed.size ? placed : { ...placed, size }, diagram, lookup)
     })
   // A line's routing is the diagram's (`lowerRouting`), merged first so the 3D
   // read rule then applies to it.

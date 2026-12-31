@@ -18,11 +18,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { C4Object, Connection, Flow, Group } from '../../types'
-import { seededTechnologies } from '../../lib/technologyUsage'
+import { seededTechnologies, selectGenericShapeIcon } from '../../lib/technologyUsage'
 import { objectTypeBadgeLabel } from '../../lib/objectTypeBadge'
 import { measureLaidOut } from '../../lib/layout/graph'
 import { c4Skin } from '../../themes/c4/light'
 import { cyberpunkSkin } from '../../themes/cyberpunk/dark'
+import { cyberpunkSkinLight } from '../../themes/cyberpunk/light'
+import { neonColors } from '../../skins/neonColors'
 import { defaultSkin } from '../../themes/default/light'
 import { eightBitSkin } from '../../themes/eightbit/light'
 import { builtinThemes, DEFAULT_THEME } from '../../themes/registry'
@@ -45,7 +47,10 @@ function recorder(ops: Op[]): CanvasRenderingContext2D {
     get(target, key) {
       if (key === 'getTransform') return () => ({ a: 1, b: 0 })
       if (key === 'measureText') return (text: string) => ({ width: String(text).length * letter })
-      if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop: () => undefined })
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => {
+        const colors: string[] = []
+        return { addColorStop: (_at: number, color: string) => colors.push(color), toString: () => colors.join(' → ') }
+      }
       if (key === 'save') return () => { stack.push({ ...target }) }
       if (key === 'restore') return () => { Object.assign(target, stack.pop() ?? {}) }
       if (key in target) return target[key]
@@ -91,7 +96,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  spy.mockRestore()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -137,6 +142,28 @@ describe('compact diagram labels', () => {
   const objects = [shape('shop', 100, 100), shape('api', 700, 100, { description: 'Validates a purchase' })]
   const link = wire('post', 'shop', 'api', 'Submits the order', { properties: { protocol: 'HTTPS' } })
   const group: Group = { id: 'g', name: 'Orders', objectIds: ['shop', 'api'], color: '', tagAssignments: {}, tagOrder: [] }
+
+  it('uses the C4 legend colour for the drum, outline and pin above the shape', () => {
+    enableIllustrations()
+    const store = shape('db', 100, 100, {
+      type: 'store', size: { width: 200, height: 158 },
+      tagAssignments: { t1: { tagId: 't1' } }, tagOrder: ['t1'],
+    })
+    const { engine, paint } = engineWith([store], [])
+    const tag = { tagId: 't1', value: 'Database', color: '#012345', groupId: 'g', groupName: 'Test', catalogRevision: 1 }
+    engine.setSkin(c4Skin)
+    engine.setShowScenery(false)
+    engine.setData([store], [], [], [], [tag])
+    engine.setBottomTab('tags')
+    engine.setTagInteractions(null, ['t1'], null, [])
+    const frames = paint()
+    const accent = c4Skin.bottomBar.tagColors[0]
+    expect(frames.filter(o => o.op === 'stroke' && o.stroke === accent).length).toBeGreaterThanOrEqual(2)
+    expect(frames.some(o => o.op === 'fill' && o.fill === accent)).toBe(true)
+    expect(frames.some(o => o.stroke === tag.color || o.fill === tag.color)).toBe(false)
+    const label = frames.find(o => o.op === 'fillText' && o.args[0] === tag.value)
+    expect(label?.args[2]).toBeLessThan(100)
+  })
 
   it('does not show the last object after leaving the canvas to turn on hover details', () => {
     enableIllustrations()
@@ -313,6 +340,40 @@ describe('connections between the same two shapes', () => {
 })
 
 describe('connection labels', () => {
+  it.each(builtinThemes.map(t => [t.plugin.meta.id, t] as const))(
+    'wraps detailed labels between close neighbours in %s without changing the stored model', (_id, theme) => {
+      enableIllustrations()
+      const objects = [shape('a', 100, 100), shape('b', 370, 100), shape('c', 640, 100)]
+      const words = 'Reads the data and writes the audit log'
+      const stored = { labelPosition: 0.5, labelOffset: 0, properties: { protocol: 'HTTPS' } }
+      const links = [wire('one', 'a', 'b', words, stored), wire('two', 'b', 'c', words, stored)]
+      const { engine, paint, inside } = engineWith(objects, links)
+      engine.setShowScenery(false)
+      for (const skin of [theme.light, theme.dark]) {
+        engine.setSkin(skin)
+        const frames = paint()
+        const boxes = links.map(c => engine.getConnectionLabelBounds(c.id)!)
+        expect(overlap(boxes[0], boxes[1])).toBe(false)
+        for (const [i, g] of engine.getExportConnectionGeometries().entries()) {
+          expect(g.labelLayout!.lines.length).toBeGreaterThan(1)
+          expect(g.labelLayout!.lines.join(' ')).toBe(words)
+          for (const row of g.labelLayout!.lines) {
+            expect(frames.some(op => op.op === 'fillText' && op.args[0] === row)).toBe(true)
+          }
+          for (const obj of objects) expect(overlap(boxes[i], { ...obj.position, ...obj.size })).toBe(false)
+          expect(g.labelAt).toEqual(middle(boxes[i]))
+          expect(inside.hitTestConnectionLabel(g.labelAt!.x, g.labelAt!.y)?.id).toBe(g.id)
+        }
+      }
+      engine.setData(objects, links, [], [], [], new Set(), true)
+      expect(paint().filter(op => op.op === 'fillText' && op.args[0] === 'HTTPS')).toHaveLength(2)
+      engine.setData(objects, links, [])
+      expect(engine.getExportConnectionGeometries()[0].labelLayout!.lines.join(' ')).toBe(words)
+      expect(links[0]).toMatchObject({ label: words, ...stored })
+      engine.destroy()
+    },
+  )
+
   it('are painted after every line, so no connection crosses them out', () => {
     const { paint } = engineWith(
       [shape('a', 100, 300), shape('b', 700, 300), shape('c', 400, 50), shape('d', 400, 600)],
@@ -666,7 +727,66 @@ describe('the diagram action in a shape corner', () => {
   })
 })
 
+describe('application colours', () => {
+  it.each(builtinThemes)('keeps the plate, lettering and accents when only the role changes in $light.name', (theme) => {
+    enableIllustrations()
+    const { engine, paint } = engineWith([], [])
+    engine.setShowScenery(false)
+    const pin = selectGenericShapeIcon({}, { name: 'Web', iconLightPath: 'maplespire:theme-icon/c4/web' })
+    const appearance = (name: string) => {
+      // Pin the same symbol so any other paint difference comes from the card.
+      const obj = shape('app', 100, 100, { name, ...pin, size: { width: 200, height: 150 } })
+      engine.setData([obj], [], [], [], [], new Set(), true)
+      const colors = paint().filter(({ op }) => ['fill', 'stroke', 'fillText'].includes(op))
+        .map(({ op, fill, stroke }) => op === 'stroke' ? stroke : fill)
+      const title = engine.getObjectTextBounds(obj.id)!.title
+      expect(colors.length).toBeGreaterThan(2)
+      return { colors, fontSize: title.fontSize }
+    }
+    try {
+      for (const skin of [theme.light, theme.dark]) {
+        engine.setSkin(skin)
+        const web = appearance('Web')
+        for (const name of ['API', 'Mobile', 'Worker', 'Gateway']) {
+          expect(appearance(name), skin.appearance + ' ' + name).toEqual(web)
+        }
+      }
+    } finally {
+      engine.destroy()
+    }
+  })
+})
+
 describe('the text of a shape', () => {
+  it.each([cyberpunkSkin, cyberpunkSkinLight])('marks the hub with three lights without changing type colours in $appearance Neon City', (skin) => {
+    enableIllustrations()
+    const objects = [shape('API', 100, 100), shape('Orders', 400, 100), shape('App', 700, 100), shape('Web', 400, 400)]
+    const links = [wire('a', 'API', 'Orders'), wire('b', 'Orders', 'App'), wire('c', 'Web', 'Orders')]
+    const { engine, paint } = engineWith(objects, links)
+    engine.setShowScenery(false)
+    engine.setSkin(skin)
+    const lights = () => paint().filter(op => op.op === 'fill' && op.fill === neonColors.yellow)
+    const title = (name: string) => paint().find(op => op.op === 'fillText' && op.args[0] === name)?.fill
+    const night = skin.appearance === 'dark'
+    const ink = night ? '#f4fbff' : '#181737'
+    try {
+      expect(lights()).toHaveLength(3)
+      expect(title('API')).toBe(ink)
+      expect(title('Orders')).toBe(ink)
+      const strokes = new Set(paint().filter(op => op.op === 'stroke').map(op => op.stroke))
+      expect(strokes).toContain(night ? '#4cf6ff' : '#13649e')
+      expect(strokes).not.toContain(night ? '#ff6cc5' : '#b21069')
+      engine.setData(objects, links, [], [], [], new Set(), true)
+      expect(title('ORDERS')).toBe(ink)
+      expect(lights()).toHaveLength(3)
+      engine.setData(objects, links.slice(0, 2), [])
+      expect(lights()).toHaveLength(0)
+      expect(title('Orders')).toBe(ink)
+    } finally {
+      engine.destroy()
+    }
+  })
+
   it('keeps both lines of its description in a theme with tall titles', () => {
     const { engine, paint } = engineWith([shape('API', 100, 100, { shortDescription: 'Stores the orders placed by customers' })], [])
     engine.setSkin(cyberpunkSkin)
@@ -722,23 +842,28 @@ describe('the colours of a connection', () => {
     expect(painted.some((o) => o.op === 'fill' && o.fill === defaultSkin.connections.normal)).toBe(true)
   })
 
-  it('matches the Neon City cable and arrow to the label for each service', () => {
+  it('keeps the source type on the Neon City cable, arrow and label when an app is renamed', () => {
     enableIllustrations()
-    const { engine, paint } = engineWith(
-      [shape('API', 100, 100), shape('Worker', 500, 100)],
-      [wire('events', 'API', 'Worker', 'AMQP')],
-    )
+    const { engine, paint } = engineWith([], [])
     engine.setShowScenery(false)
     engine.setConnectionAnimationsEnabled(false)
     engine.setSkin(cyberpunkSkin)
-    const painted = paint()
-    const label = painted.find((o) => o.op === 'fillText' && o.args[0] === 'AMQP')!
-    // The decorated cable and arrow are cached Path2D objects.
-    const curve = painted.find(o => o.op === 'stroke' && (o.args[0] as { curve?: boolean })?.curve)
-    expect(curve?.stroke).toBe(label.fill)
-    const arrow = painted.find(o => o.op === 'fill' && (o.args[0] as { d?: string })?.d?.startsWith('M-1 0L-14'))
-    expect(arrow?.fill).toBe(label.fill)
-    engine.destroy()
+    try {
+      for (const name of ['API', 'Worker', 'Web']) {
+        engine.setData([shape('a', 100, 100, { name }), shape('b', 500, 100, { type: 'store' })],
+          [wire('events', 'a', 'b', 'AMQP')], [])
+        const painted = paint()
+        const label = painted.find((o) => o.op === 'fillText' && o.args[0] === 'AMQP')!
+        expect(label.fill).toBe('#4cf6ff')
+        // The decorated cable and arrow are cached Path2D objects.
+        const curve = painted.find(o => o.op === 'stroke' && (o.args[0] as { curve?: boolean })?.curve)
+        expect(curve?.stroke).toBe(label.fill)
+        const arrow = painted.find(o => o.op === 'fill' && (o.args[0] as { d?: string })?.d?.startsWith('M-1 0L-14'))
+        expect(arrow?.fill).toBe(label.fill)
+      }
+    } finally {
+      engine.destroy()
+    }
   })
 
   it('show a selected connection in a theme with its own double line', () => {
@@ -1426,7 +1551,10 @@ describe('selection on illustrated connections', () => {
       engine.setShowScenery(false)
       // The two routes lie on opposite sides of b. Observe the moving dot
       // whether it was drawn directly or between the two cached layers.
-      const dots = () => paint().filter(o => o.op === 'arc' && o.args[2] === 2.5)
+      vi.spyOn(Date, 'now').mockReturnValue(650)
+      const dots = () => paint().filter(o => skin.id === 'eightbit'
+        ? o.op === 'fillRect' && o.fill === '#ffda42' && o.args[2] === 8 && o.args[3] === 8
+        : o.op === 'arc' && o.args[2] === 5.6)
         .map(o => Number(o.args[0]) < 580 ? 'ab' : 'bc')
       expect(dots()).toEqual([])
       engine.setSelectedItems([{ type: 'object', id: 'b' }])

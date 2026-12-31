@@ -17,7 +17,7 @@ import type { Theme3dSource } from '../canvas3d/specs'
 import { sanitizeEnvironment3d, sanitizeFloorSpec3d, sanitizeNodeSpec3d } from '../canvas3d/specs'
 import { gateAssetManifest } from '../canvas3d/assetLimits'
 import { isDark } from '../canvas3d/palette'
-import { DEFAULT_THEME, getTheme, isCommunityTheme } from '../themes/registry'
+import { connectionMotionFor, DEFAULT_THEME, getTheme, isCommunityTheme } from '../themes/registry'
 import { communityThemeFor3d } from './theme3dCommunity'
 import { createRng } from './sdk/rng'
 
@@ -43,7 +43,9 @@ export function themeFor3d(skin: SkinConfig): Theme3dSource | null {
   const pixelSnap = plugin.meta.pixelSnap ?? null
   const assets = gateAssetManifest(plugin.meta.id, plugin.meta.assets)
   const hasHooks = !!plugin.object3d || !!plugin.floor3d
-  if (!hasHooks && !environment && pixelSnap == null && !assets) return null
+  const connectionMotion = connectionMotionFor(skin)
+  const motionOnly = !hasHooks && !environment && pixelSnap == null && !assets
+  if (motionOnly && !connectionMotion) return null
 
   let warned = false
   const guard = <T>(what: string, run: () => T | null): T | null => {
@@ -62,6 +64,8 @@ export function themeFor3d(skin: SkinConfig): Theme3dSource | null {
   const dark = isDark(skin.canvas.bg)
   return {
     environment,
+    connectionMotion,
+    motionOnly,
     pixelSnap,
     themeId: plugin.meta.id,
     assets,

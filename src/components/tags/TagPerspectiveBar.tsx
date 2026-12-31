@@ -62,7 +62,7 @@ import {
 } from '../../lib/tags/api'
 import { cn } from '../../lib/utils'
 import { collectDiagramFacetValues } from '../../canvas/facetPerspective'
-import { resolveStatusColor, resolveTeamColor, resolveTechnologyColor } from '../../canvas/bottomBarColors'
+import { resolveFacetColor, resolveTagColor } from '../../canvas/bottomBarColors'
 import { referencedTagSnapshots } from '../../lib/tags/assignments'
 import { canonicalTagId } from '../../lib/tags/canonicalIds'
 import { getTeams } from '../../lib/orgAdmin/api'
@@ -563,8 +563,12 @@ export function TagPerspectiveBar() {
         updatedAt: '',
         catalogBacked: false,
       }))
-    return [...catalogTags, ...snapshotTags]
-  }, [activeTagGroupId, createdTagIds, diagramTagSnapshots, orgId, tags])
+    return [...catalogTags, ...snapshotTags].map(tag => {
+      const snapshot = visibleSnapshotByCanonicalId.get(canonicalTagId(tag.canonicalTagId || tag.id))
+      const color = snapshot && resolveTagColor(snapshot.tagId, tagSnapshots, skin)
+      return color ? { ...tag, color } : tag
+    })
+  }, [activeTagGroupId, createdTagIds, diagramTagSnapshots, orgId, tags, tagSnapshots, skin])
   const pinned = useMemo(() => new Set(pinnedTagIds), [pinnedTagIds])
   const hidden = useMemo(() => new Set(hiddenTagIds), [hiddenTagIds])
   const hasExpandedContent = mode === 'full' && bottomTab !== null
@@ -582,16 +586,16 @@ export function TagPerspectiveBar() {
   const managedValues = useMemo(() => ({
     technology: collectDiagramFacetValues([...diagramObjects, ...diagramConnections], 'technology').map((value) => ({
       ...value,
-      color: resolveTechnologyColor(value.label, skin),
+      color: resolveFacetColor('technology', value, skin),
     })),
     status: collectDiagramFacetValues([...diagramObjects, ...diagramConnections], 'status').map((value) => ({
       ...value,
-      color: resolveStatusColor(value.id as 'live' | 'draft' | 'down' | 'unstable', skin),
+      color: resolveFacetColor('status', value, skin),
     })),
     teams: collectDiagramFacetValues([...diagramObjects, ...diagramConnections], 'teams').map((value) => ({
       ...value,
       label: teamNames[value.id] ?? value.label,
-      color: resolveTeamColor(value.id),
+      color: resolveFacetColor('teams', value, skin),
     })),
   }), [diagramConnections, diagramObjects, skin, teamNames])
   const activeManagedKind: ManagedPerspective | null = bottomTab === 'technology' || bottomTab === 'status' || bottomTab === 'teams'

@@ -24,7 +24,7 @@ import {
   personTextBox,
 } from '../../canvas/personShape'
 import { ARROW_SIZE, arrowheadPoints, dashPattern, pathBounds, plainConnectionColors } from '../../canvas/connectionStroke'
-import { LABEL_FONT_SIZE, LABEL_LINE_HEIGHT, labelBox, labelSize, protocolSize } from '../../canvas/connectionLabelLayout'
+import { LABEL_FONT_SIZE, LABEL_LINE_HEIGHT, labelBox, labelSize, protocolSize, type LabelSize } from '../../canvas/connectionLabelLayout'
 import { legibleInk } from '../../canvas/legibleInk'
 import {
   DESCRIPTION_TO_TYPE_BADGE_GAP,
@@ -55,6 +55,7 @@ export interface SvgConnectionGeom {
   toEdge: { x: number; y: number }
   preTip: { x: number; y: number }
   labelAt: { x: number; y: number } | null
+  labelLayout?: LabelSize
 }
 
 export interface SvgScene {
@@ -243,7 +244,7 @@ export function renderExportSvg(
     const label = cg.segments.length > 0 && connById.get(cg.id)?.label
     if (!label || !cg.labelAt) return []
     const badge = compactArt && !label.includes('\n')
-    const size = badge ? protocolSize(label, !!compactArt.pixel) : labelSize(label, line => measure(line, LABEL_FONT_SIZE, 400))
+    const size = cg.labelLayout ?? (badge ? protocolSize(label, !!compactArt.pixel) : labelSize(label, line => measure(line, LABEL_FONT_SIZE, 400)))
     return [{ lines: size.lines, at: cg.labelAt, box: labelBox(cg.labelAt, size), badge }]
   })
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity

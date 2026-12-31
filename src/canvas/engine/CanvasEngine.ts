@@ -27,7 +27,9 @@ import { cardContent, shapeSummary, usesCardContent } from '../../themes/cardCon
 import { drawProtocol, drawRoute } from '../../themes/diagramConnections'
 import { groupTitle } from '../../themes/groupTitle'
 import { drawBackdrop, drawSymbol, glyphFor, illustrationRatio, maxArtworkPixels, type Illustration } from '../../themes/illustration'
+import { hubOf } from '../../lib/diagramHub'
 import { drawThemeIcon, themeIconSlots } from '../../themes/iconCatalog'
+import { drawPerspectiveIndicator } from './perspectiveIndicator'
 import { buildRoundRectPath, strokeSelectionGlow, storeCapRy, buildCylinderPath, strokeStoreLid, lightenHex, clipGroupAccentToBox, clipObjectAccentToBox } from './objectBox'
 import {
   offsetPerson,
@@ -43,8 +45,10 @@ import {
   type ObjectSilhouette,
   type PersonGeometry,
 } from '../personShape'
-import { resolveConnectionAnimation, hexToRgba, drawStrands, isDarkColor } from '../../skins/connectionAnimation'
-import { resolveGroupBottomBarColors, resolveObjectBottomBarColors, resolveStatusColor, resolveTagColor, resolveTeamColor, resolveTechnologyColor } from '../bottomBarColors'
+import { signalPalette, type ConnectionMotion } from '../../themes/connectionMotion'
+import { drawConnectionEffect, drawSceneryMotion } from '../../themes/connectionEffects2d'
+import { resolveConnectionAnimation, isDarkColor } from '../../skins/connectionAnimation'
+import { resolveFacetColor, resolveGroupBottomBarColors, resolveObjectBottomBarColors, resolveTagColor } from '../bottomBarColors'
 import { markClientTimeline, startClientTimelineMeasure } from '../../lib/observability/clientTimeline'
 import {
   resolveConnectionPerspectiveTag,
@@ -65,6 +69,7 @@ import { createRng } from '../../plugins/sdk/rng'
 import type { AnimBag, Draw, RenderContext, BackgroundArgs, ObjectArgs, GroupArgs, ThemePlugin } from '../../plugins/sdk/contract'
 import {
   DESCRIPTION_TO_TYPE_BADGE_GAP,
+  TYPE_BADGE_BOTTOM_INSET,
   TYPE_BADGE_HEIGHT,
   descriptionTopOffset,
   objectContentLayout,
@@ -78,7 +83,7 @@ import {
   type GuideRect,
   type SmartGuide,
 } from '../../lib/layout/alignmentGuides'
-import { canvasVariant, DEFAULT_THEME, DEFAULT_THEME_ID, getTheme, isCommunityTheme, themeSkin } from '../../themes/registry'
+import { canvasVariant, connectionMotionFor, DEFAULT_THEME, DEFAULT_THEME_ID, getTheme, isCommunityTheme, themeSkin } from '../../themes/registry'
 import type { FrameSnapshot, SnapshotObject } from '../../plugins/sandbox/snapshot'
 import { SpatialGridIndex, type SpatialBounds } from './spatialGrid'
 import { legibleInk } from '../legibleInk'
@@ -90,6 +95,7 @@ import {
   LABEL_PADDING_Y,
   DiagramLabels,
   besideOffset,
+  detailedLabelWidth,
   labelBox,
   labelCentre,
   labelSize,
@@ -272,6 +278,7 @@ interface CubicSeg {
 }
 
 interface ConnectionEffect {
+  conn: Connection
   geom: ConnectionGeometry
   alpha: number
 }
@@ -319,6 +326,7 @@ interface ConnectionGeometry {
 // member. MIRRORS GROUP_STD_PAD_TOP in src/lib/layout/metrics.ts (custom + ELK + preview) —
 // keep in lockstep. Sides/bottom keep the symmetric 30px pad.
 const GROUP_STD_HEADER_PAD = 52
+const PLATE_EDGE = { right: 4, bottom: 7 }
 const HDR_TITLE_MIN = 10
 const HDR_DESC_MIN = 9.5
 
@@ -557,6 +565,8 @@ export class CanvasEngine {
   private resolvedTheme: 'light' | 'dark' = 'light'
   private skin: SkinConfig = DEFAULT_THEME.light
   private artwork?: Illustration
+  private motion?: ConnectionMotion
+  private illustrationHub: string | null = null
   private showScenery = true
   private sceneryInsets: CanvasViewportInsets = {}
   /** The default theme stands in for a community theme that failed. */
@@ -606,7 +616,7 @@ export class CanvasEngine {
    * dragged past them. */
   private readonly labels = new DiagramLabels((box) => this.shownShapesNear(box))
   private labelsStale = true
-  /** By text; measured again when the skin or the fonts change. */
+  /** By text and available width; measured again when the skin or fonts change. */
   private labelSizes = new Map<string, LabelSize>()
   /** Objects with at least one detail, reference, or parent diagram. */
   private relatedDiagramObjectIds = new Set<string>()
@@ -724,12 +734,18 @@ export class CanvasEngine {
     // Older drawing surfaces without rounded paths can still use the
     // standard shape renderer. Preserve lifecycle hooks and C4 silhouettes.
     const paths = typeof Path2D !== 'undefined' && typeof Path2D.prototype.roundRect === 'function'
+    this.motion = connectionMotionFor(skin)
     this.artwork = paths ? variant?.art : undefined
+    this.updateIllustrationHub()
     this.skin = (paths ? variant?.[mode] : undefined) ?? skin
     if (active.canvas2d?.art?.plate && !this.artwork) {
       return { ...active.plugin, object: undefined, group: undefined }
     }
     return active.plugin
+  }
+
+  private updateIllustrationHub() {
+    this.illustrationHub = this.artwork?.accentHub ? hubOf(this.objects.map(o => o.id), this.connections) : null
   }
 
   setShowScenery(visible: boolean, insets: CanvasViewportInsets = {}) {
@@ -1140,6 +1156,7 @@ export class CanvasEngine {
     groups = preserved.groups
     this.objects = objects
     this.connections = connections
+    this.updateIllustrationHub()
     this.groups = groups
     // Step order key: the playback index counts steps in flow order.
     this.flows = flows.map(withOrderedSteps)
@@ -1503,7 +1520,7 @@ export class CanvasEngine {
 
   /** The active theme is animating AND this diagram allows it. */
   private themeAnimating(): boolean {
-    return this.connectionAnimationsEnabled && (!this.artwork || this.isInFocusMode())
+    return this.connectionAnimationsEnabled && !this.reduceMotion?.matches && (!this.artwork || this.isInFocusMode())
       && this.themeBridge.isAnimating()
   }
 
@@ -1972,6 +1989,7 @@ export class CanvasEngine {
     toEdge: { x: number; y: number }
     preTip: { x: number; y: number }
     labelAt: { x: number; y: number } | null
+    labelLayout?: LabelSize
   }> {
     this.syncDrawnConnections()
     const out: ReturnType<CanvasEngine['getExportConnectionGeometries']> = []
@@ -1979,15 +1997,15 @@ export class CanvasEngine {
       if (this.isConnectionHidden(conn)) continue
       const geom = this.getConnectionGeometry(conn)
       if (!geom) continue
-      let labelAt: { x: number; y: number } | null = null
-      if (this.lineText(conn)) labelAt = this.connectionLabelPlacement(conn, geom).centre
+      const placement = this.lineText(conn) ? this.connectionLabelPlacement(conn, geom) : null
       out.push({
         id: conn.id,
         segments: geom.segments,
         fromEdge: { x: geom.fromEdge.x, y: geom.fromEdge.y },
         toEdge: { x: geom.toEdge.x, y: geom.toEdge.y },
         preTip: this.getPathPoint(geom, 0.95),
-        labelAt,
+        labelAt: placement?.centre ?? null,
+        labelLayout: this.detailsOnHover ? undefined : placement?.size,
       })
     }
     return out
@@ -3466,12 +3484,36 @@ export class CanvasEngine {
     return canvas
   }
 
+  private renderSceneryMotion(ctx: CanvasRenderingContext2D) {
+    const effect = this.motion?.scenery
+    if (!effect || !this.artwork || !this.showScenery || this.isInteracting || this.frameQuality.isDegraded()) return
+    const { left = 0, right = 0 } = this.sceneryInsets
+    const width = this.canvas.width / this.dpr, h = this.canvas.height / this.dpr
+    const gutter = Math.min(0.85, width * 0.48 / Math.max(1, left + right))
+    const w = width - (left + right) * gutter
+    if (w < 670) return
+    ctx.save()
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
+    const clip = new Path2D()
+    clip.rect(left * gutter, 0, w, h)
+    const { x, y, scale } = this.viewport
+    for (const group of this.getVisibleGroups(10)) {
+      const bounds = this.getGroupBounds(group)
+      if (bounds) clip.rect(x + bounds.x * scale - 7, y + bounds.y * scale - 7, bounds.width * scale + 14, bounds.height * scale + 14)
+    }
+    ctx.clip(clip, 'evenodd')
+    ctx.translate(w / 2 + left * gutter, h / 2)
+    drawSceneryMotion(ctx, effect, this.artwork.leaf, w, h, this.connectionAnimationTime / 1000)
+    ctx.restore()
+  }
+
   private drawDeferredEffects(ctx: CanvasRenderingContext2D) {
-    for (const { geom, alpha } of this.animEffects) {
+    this.renderSceneryMotion(ctx)
+    for (const { conn, geom, alpha } of this.animEffects) {
       ctx.save()
       ctx.globalAlpha = alpha
       ctx.setLineDash([])
-      this.renderConnectionHighlightEffect(ctx, geom)
+      this.renderConnectionHighlightEffect(ctx, geom, conn)
       ctx.restore()
     }
   }
@@ -3588,6 +3630,7 @@ export class CanvasEngine {
       anim: this.frameAnim,
       style: this.skin.renderStyle,
       illustration: this.artwork ? this.skin.appearance : undefined,
+      illustrationHub: this.illustrationHub,
       worldToScreen: (p) => ({ x: p.x * vp.scale + vp.x, y: p.y * vp.scale + vp.y }),
       screenToWorld: (p) => ({ x: (p.x - vp.x) / vp.scale, y: (p.y - vp.y) / vp.scale }),
       rng: createRng,
@@ -3596,7 +3639,7 @@ export class CanvasEngine {
 
   private render() {
     this.connectionAnimationTime = Date.now()
-    this.frameAnim = this.connectionAnimationsEnabled ? this.themeBridge.sampleAnim(this.connectionAnimationTime) : {}
+    this.frameAnim = this.connectionAnimationsEnabled && !this.reduceMotion?.matches ? this.themeBridge.sampleAnim(this.connectionAnimationTime) : {}
     const mainCtx = this.ctx
     // Switched to the "over" layer after the connection lines in a layered frame.
     let ctx = mainCtx
@@ -3626,6 +3669,7 @@ export class CanvasEngine {
       drawBackdrop(ctx, this.artwork, this.skin.appearance === 'dark', width, height, this.dpr, left * gutter, right * gutter, this.showGrid)
     }
     this.themeBridge.runSeamPost('background', ctx as unknown as Draw, bgArgs)
+    if (!this.deferredEffects && this.connectionAnimating()) this.renderSceneryMotion(ctx)
 
     // Ship the scene to the community sandbox worker (no-op for trusted themes).
     if (this.themeBridge.wantsSnapshot()) {
@@ -4450,7 +4494,7 @@ export class CanvasEngine {
 
     if (this.artwork?.connectionInk && !groupArgs.customColors && !isSelected) {
       const first = this.objectMap.get(group.objectIds[0])
-      if (first) groupArgs.stroke = this.artwork.connectionInk(glyphFor(first), this.skin.appearance === 'dark')
+      if (first) groupArgs.stroke = this.artwork.connectionInk(first.type, this.skin.appearance === 'dark')
     }
 
     if (this.usesLowZoomLod() && !isSelected && this.hoveredGroupId !== group.id) {
@@ -4935,7 +4979,6 @@ export class CanvasEngine {
    */
   private renderObjectLowZoom(ctx: CanvasRenderingContext2D, obj: C4Object): void {
     const objectSkin = this.skin.objects[obj.type]
-    const isExternal = obj.scope === 'external'
     const isConnectedToHover = this.isObjectConnectedToHovered(obj)
     const isFocusMode = this.isInFocusMode()
     const tagFocusMode = this.activeFocusedPerspectiveId() !== null
@@ -4952,12 +4995,12 @@ export class CanvasEngine {
     const height = obj.size.height
     ctx.save()
     ctx.globalAlpha = alpha
-    ctx.fillStyle = isExternal ? objectSkin.fillExternal : objectSkin.fill
+    ctx.fillStyle = this.objectFill(obj)
     ctx.strokeStyle = isConnectedToHover ? objectSkin.strokeConnected : objectSkin.stroke
     ctx.lineWidth = isConnectedToHover ? objectSkin.strokeWidth + 1 : objectSkin.strokeWidth
-    if (obj.type === 'component') ctx.setLineDash([4, 4])
+    if (obj.type === 'component' || (this.artwork && obj.scope === 'external')) ctx.setLineDash([4, 4])
     if (obj.type === 'store') {
-      buildCylinderPath(ctx, x, y, width, height, storeCapRy(width, height))
+      buildCylinderPath(ctx, x, y, width, height, this.artwork?.storeGeometry?.(width, height).cap ?? storeCapRy(width, height))
     } else if (this.objectSilhouette(obj) === 'person') {
       ctx.beginPath()
       tracePersonOutline(ctx, personGeometry(x, y, width, height))
@@ -4967,15 +5010,16 @@ export class CanvasEngine {
     ctx.fill()
     ctx.stroke()
     ctx.setLineDash([])
-    this.renderObjectBottomBar(ctx, obj, {
-      x,
+    const person = this.objectSilhouette(obj) === 'person' ? personGeometry(x, y, width, height) : null
+    this.renderObjectBottomBar(ctx, this.getObjectBottomBarColors(obj), {
+      x: person?.bodyX ?? x,
       y,
-      w: width,
+      w: person?.bodyW ?? width,
       h: height,
-      cornerRadius: 8,
+      cornerRadius: person?.footR ?? 8,
       cx: x + width / 2,
       cy: y + height / 2,
-    })
+    }, obj.type === 'store')
     ctx.restore()
   }
 
@@ -5176,7 +5220,8 @@ export class CanvasEngine {
 
   private objectFill(obj: C4Object): string {
     const objSkin = this.skin.objects[obj.type]
-    return obj.scope === 'external' ? objSkin.fillExternal : objSkin.fill
+    // Illustrated cards mark external scope with a dashed edge.
+    return !this.artwork && obj.scope === 'external' ? objSkin.fillExternal : objSkin.fill
   }
 
   private objectStroke(obj: C4Object): { stroke: string; strokeWidth: number } {
@@ -5219,12 +5264,9 @@ export class CanvasEngine {
     const facetPinned = managedKind && managedInteraction
       ? resolvePinnedFacetPresentation(obj, managedKind, managedInteraction.pinnedIds)
       : null
-    const facetColor = (value: { id: string; label: string }) => managedKind === 'technology'
-      ? resolveTechnologyColor(value.label, this.skin)
-      : managedKind === 'status'
-        ? resolveStatusColor(value.id as C4Object['status'], this.skin)
-        : resolveTeamColor(value.id)
-    const hoveredPerspectiveColor = hoveredTag?.color ?? (hoveredFacet ? facetColor(hoveredFacet) : null)
+    const tagColor = (tag: Tag) => resolveTagColor(tag.tagId, this.tags, this.skin) ?? tag.color
+    const hoveredPerspectiveColor = hoveredTag ? tagColor(hoveredTag)
+      : managedKind && hoveredFacet ? resolveFacetColor(managedKind, hoveredFacet, this.skin) : null
     const hiddenTagState = this.objectPerspectiveHiddenState(obj)
 
     const frame = this.objectFrame(obj)
@@ -5344,7 +5386,7 @@ export class CanvasEngine {
     // glyph was pinned. A manually selected logo stays in the main slot.
     const { pinned, technology } = themeIconSlots(obj, w, automatic)
     const explicitIcon = !!iconName && !automatic
-    const card = largeIcon && this.artwork && usesCardContent(this.artwork, obj, this.detailsOnHover, !!technology, explicitIcon)
+    const card = this.artwork && usesCardContent(this.artwork, obj, this.detailsOnHover)
       ? this.artwork : undefined
 
     // Object box seam — the active theme's `object` replace hook owns the box
@@ -5420,11 +5462,12 @@ export class CanvasEngine {
     // Icon
     const dark = this.skin.appearance === 'dark'
     const glyph = this.artwork ? glyphFor(obj) : undefined
-    const face = glyph && this.artwork?.face?.(glyph, dark)
+    const face = this.artwork?.face?.(obj.type, dark)
     const ink = face?.text ?? (isExternal ? objSkin.textExternal : objSkin.text)
     // Grow artwork only into free space above the measured title. The title,
     // description and edit bands still use the same fitted layout.
     const drum = isStore && !this.artwork?.plate
+    const barColors = this.getObjectBottomBarColors(obj)
     const iconRoom = contentLayout.titleTopY - y - (drum ? 2 * storeCap + 3 : 6)
     const iconSize = header ? header.side * 0.64 : largeIcon ? Math.max(18, Math.min(w * 0.34, 60, iconRoom - 4)) : 20
     const iconX = header ? x + header.pad + header.side / 2 : contentLayout.centerX
@@ -5438,18 +5481,22 @@ export class CanvasEngine {
       : header && obj.type !== 'actor' ? 16 : 0
     if (card && glyph) {
       const shortType = objectTypeBadgeLabel(obj.type)
+      const showLogo = !this.detailsOnHover && card.plate && technology
       const painted = cardContent(ctx, {
-        object: obj, art: card, glyph, dark, compact: this.detailsOnHover, brief: description,
-        type: this.detailsOnHover ? shortType : i18n.t(`layoutNav.rightSidebar.technologyShapeType.${obj.type}`),
+        object: obj, art: card, face, dark, compact: this.detailsOnHover, brief: description,
+        type: this.detailsOnHover || showLogo || obj.type === 'actor'
+          ? shortType : i18n.t(`layoutNav.rightSidebar.technologyShapeType.${obj.type}`),
         shortType, actionRoom,
         container: i18n.t('modelViewer.breadcrumb.level.container'),
         editingTitle: this.isEditingRun('object', obj.id, 'title'),
         editingDescription: this.isEditingRun('object', obj.id, 'description'),
         explicitIcon,
+        technologyIcon: showLogo ? (cx, cy) =>
+          this.renderTechnologyIcon(ctx, technology, cx, cy + 1, 14, darkSurface ? 'dark' : 'light') : undefined,
         icon: (cx, cy, size, color, onDark) => {
           if (!explicitIcon) drawSymbol(ctx, card, glyph, cx, cy, size, onDark, color)
           else if (pinned) drawThemeIcon(ctx, pinned, cx, cy, size, darkSurface, ink)
-          else this.renderTechnologyIcon(ctx, obj, cx, cy, Math.min(42, size))
+          else this.renderTechnologyIcon(ctx, obj, cx, cy + 1, Math.min(42, size), darkSurface ? 'dark' : 'light')
         },
       })
       this.objectTextBounds.set(obj.id, painted)
@@ -5605,8 +5652,10 @@ export class CanvasEngine {
       const compactPixel = this.artwork?.pixel && h < 116
       const badgeH = compactPixel ? 13 : TYPE_BADGE_HEIGHT
       const badgeX = header ? iconX + header.side / 2 + 4 : x + (w - badgeW) / 2
+      const indicator = barColors.length ? this.skin.bottomBar.indicator : undefined
+      const clearance = indicator ? Math.min(3, indicator.inset + indicator.height + 2 - TYPE_BADGE_BOTTOM_INSET) : 0
       const badgeY = header ? iconY - badgeH / 2
-        : contentLayout.typeBadgeTopY - (compactPixel ? 2 : face && h >= 116 ? 5 : 0)
+        : contentLayout.typeBadgeTopY - Math.max(clearance, compactPixel ? 2 : face && h >= 116 ? 5 : 0)
       if (!header) {
         ctx.fillStyle = face ? ink + '12' : objSkin.badgeBg
         ctx.beginPath()
@@ -5662,14 +5711,14 @@ export class CanvasEngine {
       else this.renderPlusIcon(ctx, at.x, at.y, 10, expandColor)
     }
 
-    // Perspective bottom bar (tags / technology / status) — a person's spans
-    // its body, clipped to the body's bottom corners.
+    // Clip a person's perspective marker to the body's bottom corners.
     this.renderObjectBottomBar(
       ctx,
-      obj,
+      barColors,
       person
         ? { ...objectArgs.geom, x: person.bodyX, w: person.bodyW, cornerRadius: person.footR }
         : objectArgs.geom,
+      drum,
     )
 
     // Latest matching pin owns the outline. Labels remain in functional Tag
@@ -5677,8 +5726,8 @@ export class CanvasEngine {
     const outline = managedKind ? facetPinned?.outline ?? null : pinnedPresentation.outline
     if (outline) {
       const outlineColor = managedKind
-        ? facetColor(facetPinned!.outline!)
-        : pinnedPresentation.outline!.color
+        ? resolveFacetColor(managedKind, facetPinned!.outline!, this.skin)
+        : tagColor(pinnedPresentation.outline!)
       ctx.save()
       ctx.globalAlpha = 1
       ctx.strokeStyle = outlineColor
@@ -5686,7 +5735,9 @@ export class CanvasEngine {
       ctx.setLineDash([3, 3])
       ctx.beginPath()
       if (person) tracePersonOutline(ctx, offsetPerson(person, 1))
-      else ctx.roundRect(x - 1, y - 1, w + 2, h + 2, r + 1)
+      else if (obj.type === 'store' && !this.artwork?.plate) {
+        buildCylinderPath(ctx, x - 1, y - 1, w + 2, h + 2, this.artwork?.storeGeometry?.(w, h).cap ?? storeCap)
+      } else ctx.roundRect(x - 1, y - 1, w + 2, h + 2, r + 1)
       ctx.stroke()
       ctx.setLineDash([])
 
@@ -5695,13 +5746,13 @@ export class CanvasEngine {
         ? (facetPinned?.labels ?? []).map((value) => value.label)
         : pinnedPresentation.labels.map((value) => value.value)
       const labelColors = managedKind
-        ? (facetPinned?.labels ?? []).map((value) => facetColor(value))
-        : pinnedPresentation.labels.map((value) => value.color)
+        ? (facetPinned?.labels ?? []).map((value) => resolveFacetColor(managedKind, value, this.skin))
+        : pinnedPresentation.labels.map(tagColor)
       if (perspectiveOverflow > 0) labelTexts.push(`+${perspectiveOverflow}`)
       ctx.font = this.getCanvasFont('500', 9)
       const labelH = 16
-      const labelY = y + h - labelH - 6
-      // a person's labels stay on its body (narrower than the box)
+      const labelY = y - labelH - 5
+      // Align a person's labels with its narrower body.
       const labelLeft = person ? person.bodyX + Math.max(4, person.footR * 0.5) : x + 4
       const labelRight = person ? person.bodyX + person.bodyW - Math.max(4, person.footR * 0.5) : x + w - 4
       let labelX = labelLeft
@@ -5710,11 +5761,11 @@ export class CanvasEngine {
         const labelW = ctx.measureText(labelText).width + 8
         if (labelX + labelW > labelRight) break
         const labelColor = labelColors[index] ?? outlineColor
-        ctx.fillStyle = labelColor + 'E6'
+        ctx.fillStyle = labelColor
         ctx.beginPath()
         ctx.roundRect(labelX, labelY, labelW, labelH, 4)
         ctx.fill()
-        ctx.fillStyle = this.skin.connections.labelBg
+        ctx.fillStyle = legibleInk([this.skin.connections.labelBg, this.skin.connections.labelText], labelColor, this.skin.canvas.bg, 4.5)
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
         ctx.fillText(labelText, labelX + labelW / 2, labelY + labelH / 2 + 0.5)
@@ -5837,7 +5888,7 @@ export class CanvasEngine {
    *  cylinder lid. Single source of truth shared by rendering and hit-testing so
    *  the visible icon and its click area never drift apart. */
   private storeIndicatorCY(y: number, w: number, h: number): number {
-    return y + 2 * storeCapRy(w, h) + 4
+    return y + (this.artwork?.storeGeometry?.(w, h).indicatorY ?? (2 * storeCapRy(w, h) + 4))
   }
 
   /** Use the same snapped frame for drawing and picking. A leading logo
@@ -6083,53 +6134,17 @@ export class CanvasEngine {
 
   private renderObjectBottomBar(
     ctx: CanvasRenderingContext2D,
-    obj: C4Object,
+    colors: string[],
     geom: ObjectArgs['geom'],
+    isStore: boolean,
   ) {
-    if (!this.bottomTab) return
-
-    const colors = this.getObjectBottomBarColors(obj)
     if (colors.length === 0) return
 
-    const bb = this.skin.bottomBar
-    const { x, y, w, h, cornerRadius } = geom
-    const isStore = obj.type === 'store'
-    const r = isStore ? 0 : bb.cornerRadius
-    const barHeight = bb.height
-    const barTop = y + h - barHeight
-
+    const { w, h } = geom
+    const cap = isStore ? this.artwork?.storeGeometry?.(w, h).cap ?? storeCapRy(w, h) : 0
     ctx.save()
-    ctx.globalAlpha = bb.opacity
-    // Use the already-resolved object geometry and its exact outer contour. In
-    // particular, Studio nodes use a 14px box radius while the accent's own
-    // decorative radius is 8px; without this clip the stripe overhangs the box.
-    clipObjectAccentToBox(ctx, { x, y, w, h, cornerRadius, isStore })
-
-    const segmentWidth = w / colors.length
-
-    for (let i = 0; i < colors.length; i++) {
-      const segX = x + i * segmentWidth
-      const segW = i === colors.length - 1 ? x + w - segX : segmentWidth
-
-      ctx.fillStyle = colors[i]
-
-      if (r === 0) {
-        ctx.fillRect(segX, barTop, segW, barHeight)
-      } else {
-        ctx.beginPath()
-        if (colors.length === 1) {
-          ctx.roundRect(segX, barTop, segW, barHeight, [0, 0, r, r])
-        } else if (i === 0) {
-          ctx.roundRect(segX, barTop, segW, barHeight, [0, 0, 0, r])
-        } else if (i === colors.length - 1) {
-          ctx.roundRect(segX, barTop, segW, barHeight, [0, 0, r, 0])
-        } else {
-          ctx.rect(segX, barTop, segW, barHeight)
-        }
-        ctx.fill()
-      }
-    }
-
+    clipObjectAccentToBox(ctx, { ...geom, isStore }, cap)
+    drawPerspectiveIndicator(ctx, geom, colors, this.skin.bottomBar, cap)
     ctx.restore()
   }
 
@@ -6138,9 +6153,8 @@ export class CanvasEngine {
     group: Group,
     geom: GroupArgs['geom'],
   ) {
-    if (this.bottomTab !== 'tags') return
+    if (this.bottomTab !== 'tags' && this.bottomTab !== 'teams') return
 
-    const bb = this.skin.bottomBar
     const groupObjects: C4Object[] = []
     for (const objectId of group.objectIds) {
       const object = this.objectMap.get(objectId)
@@ -6155,42 +6169,9 @@ export class CanvasEngine {
     )
     if (colors.length === 0) return
 
-    const { x, y, w, h, cornerRadius } = geom
-    const r = bb.cornerRadius
-    const barHeight = bb.height
-
     ctx.save()
-    ctx.globalAlpha = bb.opacity
-    // The group frame and its accent must share the exact same resolved bounds
-    // and 12px silhouette. The bar's decorative radius can be smaller, so clip
-    // the painted segments to the canonical group outline to prevent overhangs.
-    clipGroupAccentToBox(ctx, { x, y, w, h, cornerRadius })
-
-    const segmentWidth = w / colors.length
-
-    for (let i = 0; i < colors.length; i++) {
-      const segX = x + i * segmentWidth
-      const segW = i === colors.length - 1 ? x + w - segX : segmentWidth
-
-      ctx.fillStyle = colors[i]
-
-      if (r === 0) {
-        ctx.fillRect(segX, y + h - barHeight, segW, barHeight)
-      } else {
-        ctx.beginPath()
-        if (colors.length === 1) {
-          ctx.roundRect(segX, y + h - barHeight, segW, barHeight, [0, 0, r, r])
-        } else if (i === 0) {
-          ctx.roundRect(segX, y + h - barHeight, segW, barHeight, [0, 0, 0, r])
-        } else if (i === colors.length - 1) {
-          ctx.roundRect(segX, y + h - barHeight, segW, barHeight, [0, 0, r, 0])
-        } else {
-          ctx.rect(segX, y + h - barHeight, segW, barHeight)
-        }
-        ctx.fill()
-      }
-    }
-
+    clipGroupAccentToBox(ctx, geom)
+    drawPerspectiveIndicator(ctx, geom, colors, this.skin.bottomBar)
     ctx.restore()
   }
 
@@ -6448,22 +6429,25 @@ export class CanvasEngine {
     return this.artwork ? this.getCanvasFont('600', 12) : this.getCanvasFont('400', LABEL_FONT_SIZE)
   }
 
-  private measuredLabel(label: string): LabelSize {
-    const known = this.labelSizes.get(label)
+  private measuredLabel(label: string, geom: ConnectionGeometry): LabelSize {
+    const maxWidth = this.detailsOnHover ? Infinity : detailedLabelWidth(geom.fromEdge, geom.toEdge)
+    const key = maxWidth + ':' + label
+    const known = this.labelSizes.get(key)
     if (known) return known
     this.ctx.save()
     this.ctx.font = this.connectionLabelFont()
     const size = this.artwork && this.detailsOnHover && !label.includes('\n')
       ? protocolSize(label, !!this.artwork.pixel)
-      : labelSize(label, (line) => this.ctx.measureText(line).width)
+      : labelSize(label, (line) => this.ctx.measureText(line).width, maxWidth)
     this.ctx.restore()
-    this.labelSizes.set(label, size)
+    this.labelSizes.set(key, size)
     return size
   }
 
   private labelledLine(conn: Connection, geom: ConnectionGeometry): LabelledLine {
     const { fromEdge, toEdge } = geom
     const label = this.lineText(conn)
+    const size = label ? this.measuredLabel(label, geom) : undefined
     return {
       id: conn.id,
       late: conn.hidden !== undefined,
@@ -6472,7 +6456,8 @@ export class CanvasEngine {
         arrowheadBox(toEdge.x, toEdge.y, Math.atan2(toEdge.y - geom.cp2y, toEdge.x - geom.cp2x)),
         { x: fromEdge.x - 4, y: fromEdge.y - 4, width: 8, height: 8 },
       ],
-      size: label ? this.measuredLabel(label) : undefined,
+      size,
+      gap: this.detailsOnHover || !size ? 0 : size.lines.length > 1 ? 5 : 2,
       stored: storedLabelSpot(conn),
       avoid: (conn.waypoints ?? []).map((p) => ({ x: p.x - 6, y: p.y - 6, width: 12, height: 12 })),
       pointAt: (t) => this.getPathPoint(geom, t),
@@ -6529,10 +6514,24 @@ export class CanvasEngine {
     return this.connectionLanes.get(conn.id)
   }
 
+  private labelObstacle(object: C4Object): SpatialBounds {
+    const bounds = { ...object.position, ...object.size }
+    if (this.artwork?.plate) {
+      bounds.height += PLATE_EDGE.bottom
+      bounds.width += PLATE_EDGE.right
+    }
+    return bounds
+  }
+
   private *shownShapesNear(box: SpatialBounds): Iterable<SpatialBounds> {
-    for (const index of this.ensureObjectSpatialIndex().query(box)) {
+    // The spatial index holds the physical shape, without its raised edge.
+    const { right, bottom } = PLATE_EDGE
+    const area = this.artwork?.plate
+      ? { x: box.x - right, y: box.y - bottom, width: box.width + right, height: box.height + bottom }
+      : box
+    for (const index of this.ensureObjectSpatialIndex().query(area)) {
       const object = this.objects[index]
-      if (object && !this.hiddenObjectIds.has(object.id)) yield { ...object.position, ...object.size }
+      if (object && !this.hiddenObjectIds.has(object.id)) yield this.labelObstacle(object)
     }
   }
 
@@ -6543,13 +6542,7 @@ export class CanvasEngine {
     const shapes = new Map<string, SpatialBounds>()
     for (const object of this.objects) {
       if (this.hiddenObjectIds.has(object.id)) continue
-      const bounds = { ...object.position, ...object.size }
-      // Leave room for the raised edge under a card when finding label spots.
-      if (this.artwork?.plate) {
-        bounds.height += 7
-        bounds.width += 4
-      }
-      shapes.set(object.id, bounds)
+      shapes.set(object.id, this.labelObstacle(object))
     }
     const lines: LabelledLine[] = []
     for (const conn of this.connections) {
@@ -6567,7 +6560,7 @@ export class CanvasEngine {
 
   /** The label as it is drawn now, on the current line. */
   private connectionLabelPlacement(conn: Connection, geom: ConnectionGeometry) {
-    const size = this.measuredLabel(this.lineText(conn)!)
+    const size = this.measuredLabel(this.lineText(conn)!, geom)
     const dragging = this.isDraggingLabel && !this.pendingLabelDrag && this.draggingLabelConnId === conn.id
     const spot = dragging
       ? this.ensureLabelLayout().landing(conn.id, { t: this.dragLabelCurrentT, offset: this.dragLabelCurrentOffset })
@@ -6649,7 +6642,7 @@ export class CanvasEngine {
   /** The first free place on the line, else against it, else beside it past the label. */
   private flowStepNumberCentre(conn: Connection, geom: ConnectionGeometry): { x: number; y: number } {
     const text = this.lineText(conn)
-    const label = text ? this.measuredLabel(text) : { width: 0, height: 0 }
+    const label = text ? this.measuredLabel(text, geom) : { width: 0, height: 0 }
     type Tangent = { x: number; y: number }
     const at = (offset: (tangent: Tangent) => number) => [0.3, 0.2, 0.7, 0.8, 0.5].map((t) => {
       const tangent = this.getPathTangent(geom, t)
@@ -6919,9 +6912,8 @@ export class CanvasEngine {
     if (perspective) return { color: perspective, plain: false }
     if (conn.kind === 'lower') return { color: connections.lower, plain: false }
     if (this.artwork?.connectionInk) {
-      const from = this.objectMap.get(conn.fromId)
-      const end = from && glyphFor(from) !== 'api' ? from : this.objectMap.get(conn.toId)
-      if (end) return { color: this.artwork.connectionInk(glyphFor(end), this.skin.appearance === 'dark'), plain: true }
+      const end = this.objectMap.get(conn.fromId) ?? this.objectMap.get(conn.toId)
+      if (end) return { color: this.artwork.connectionInk(end.type, this.skin.appearance === 'dark'), plain: true }
     }
     return { color: connections.normal, plain: true }
   }
@@ -6949,10 +6941,7 @@ export class CanvasEngine {
     const facet = kind
       ? resolveConnectionPerspectiveFacet(from, to, kind, this.managedPerspectiveInteractions[kind], conn)
       : null
-    if (!facet) return null
-    if (kind === 'technology') return resolveTechnologyColor(facet.label, this.skin)
-    if (kind === 'status') return resolveStatusColor(facet.id as C4Object['status'], this.skin)
-    return kind === 'teams' ? resolveTeamColor(facet.id) : null
+    return kind && facet ? resolveFacetColor(kind, facet, this.skin) : null
   }
 
   /** The two strokes of a double-line theme. Its own pair of colours is for the
@@ -6994,8 +6983,8 @@ export class CanvasEngine {
       drawRoute(ctx, this.artwork.kind, this.skin.appearance === 'dark', geom.segments, conn.type, color,
         isHighlighted || geom.isHovered || geom.flowState === 'active', false, this.isInteracting || this.frameQuality.isDegraded())
       if (isHighlighted && !this.frameQuality.isDegraded()) {
-        if (this.deferredEffects) this.deferredEffects.push({ geom, alpha })
-        else this.renderConnectionHighlightEffect(ctx, geom)
+        if (this.deferredEffects) this.deferredEffects.push({ conn, geom, alpha })
+        else this.renderConnectionHighlightEffect(ctx, geom, conn)
       }
       ctx.restore()
       return
@@ -7088,8 +7077,8 @@ export class CanvasEngine {
     // layered frame (see render) it is deferred and drawn between the frozen
     // layers, so the next animation frames can redraw it alone.
     if (isHighlighted && !this.frameQuality.isDegraded()) {
-      if (this.deferredEffects) this.deferredEffects.push({ geom, alpha })
-      else this.renderConnectionHighlightEffect(ctx, geom)
+      if (this.deferredEffects) this.deferredEffects.push({ conn, geom, alpha })
+      else this.renderConnectionHighlightEffect(ctx, geom, conn)
     }
 
     ctx.restore()
@@ -7129,325 +7118,18 @@ export class CanvasEngine {
     return { x: dx / len, y: dy / len }
   }
 
-  private renderConnectionHighlightEffect(ctx: CanvasRenderingContext2D, geom: ConnectionGeometry) {
+  private renderConnectionHighlightEffect(ctx: CanvasRenderingContext2D, geom: ConnectionGeometry, conn: Connection) {
     if (!this.connectionAnimating()) return
-
-    // Overall endpoints used for gradient direction / perpendicular jitter (approximate
-    // for waypointed paths). Point sampling + stroking below follow the full path.
-    const fromX = geom.fromEdge.x
-    const fromY = geom.fromEdge.y
-    const toX = geom.toEdge.x
-    const toY = geom.toEdge.y
-
-    const time = this.connectionAnimationTime
-    const style = this.connectionHighlightStyle
-    // Theme-driven colors: the blue-family styles read `base`/`tint`; the woven
-    // `strands` style reads `strandColors`. Each falls back to the classic blue
-    // when the active theme doesn't override it (see connectionAnimation.ts).
-    const { color: base, highlight: tint, strands: strandColors, electric: electricColor } = resolveConnectionAnimation(this.skin)
-
-    switch (style) {
-      case 'traveling-dot': {
-        const cycle = 1500
-        const animT = (time % cycle) / cycle
-        const pos = this.getPathPoint(geom, animT)
-
-        ctx.fillStyle = hexToRgba(base, 0.25)
-        ctx.beginPath()
-        ctx.arc(pos.x, pos.y, 8, 0, Math.PI * 2)
-        ctx.fill()
-
-        ctx.fillStyle = '#FFFFFF'
-        ctx.beginPath()
-        ctx.arc(pos.x, pos.y, 4, 0, Math.PI * 2)
-        ctx.fill()
-
-        ctx.fillStyle = base
-        ctx.beginPath()
-        ctx.arc(pos.x, pos.y, 2.5, 0, Math.PI * 2)
-        ctx.fill()
-        break
-      }
-
-      case 'gradient-flow': {
-        const cycle = 2000
-        const offset = (time % cycle) / cycle
-        const gradient = ctx.createLinearGradient(fromX, fromY, toX, toY)
-        gradient.addColorStop((offset + 0.0) % 1, hexToRgba(base, 0))
-        gradient.addColorStop((offset + 0.25) % 1, hexToRgba(base, 0.5))
-        gradient.addColorStop((offset + 0.5) % 1, hexToRgba(tint, 0.95))
-        gradient.addColorStop((offset + 0.75) % 1, hexToRgba(base, 0.5))
-        gradient.addColorStop((offset + 0.999) % 1, hexToRgba(base, 0))
-
-        ctx.strokeStyle = gradient
-        ctx.lineWidth = 4
-        this.traceConnectionPath(ctx, geom)
-        ctx.stroke()
-        break
-      }
-
-      case 'lightning': {
-        const cycle = 1600
-        const sweep = (time % cycle) / cycle
-        // Bolt grows from source (t=0) toward target (t=1)
-        const maxT = sweep
-        const timeSeed = time * 0.018
-
-        const segments = 24
-        for (let bolt = 0; bolt < 2; bolt++) {
-          ctx.beginPath()
-          let started = false
-          for (let i = 0; i <= segments; i++) {
-            const t = i / segments
-            if (t > maxT) break
-            const base = this.getPathPoint(geom, t)
-            const envelope = Math.sin((t / Math.max(0.001, maxT)) * Math.PI)
-            const jitter = Math.sin(t * 40 + timeSeed + bolt * 3.14) * 5 * envelope
-            const perpAngle = Math.atan2(toY - fromY, toX - fromX) + Math.PI / 2
-            const bx = base.x + Math.cos(perpAngle) * jitter
-            const by = base.y + Math.sin(perpAngle) * jitter
-            if (!started) {
-              ctx.moveTo(bx, by)
-              started = true
-            } else {
-              ctx.lineTo(bx, by)
-            }
-          }
-          if (started) {
-            const alpha = bolt === 0 ? 0.6 : 0.35
-            ctx.strokeStyle = hexToRgba(tint, alpha)
-            ctx.lineWidth = bolt === 0 ? 2.5 : 4
-            ctx.stroke()
-          }
-        }
-
-        // Bright strike flash at the leading edge
-        if (maxT > 0.01) {
-          const leadPos = this.getPathPoint(geom, Math.min(1, maxT))
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.9)'
-          ctx.beginPath()
-          ctx.arc(leadPos.x, leadPos.y, 3, 0, Math.PI * 2)
-          ctx.fill()
-          ctx.fillStyle = hexToRgba(tint, 0.4)
-          ctx.beginPath()
-          ctx.arc(leadPos.x, leadPos.y, 7, 0, Math.PI * 2)
-          ctx.fill()
-        }
-        break
-      }
-
-      case 'pulse': {
-        const cycle = 1400
-        const pulseT = (time % cycle) / cycle
-        for (let i = 0; i < 4; i++) {
-          const ringT = (pulseT + i / 4) % 1
-          const alpha = (1 - ringT) * 0.35
-          const width = 2 + ringT * 12
-          ctx.strokeStyle = hexToRgba(base, alpha)
-          ctx.lineWidth = width
-          this.traceConnectionPath(ctx, geom)
-          ctx.stroke()
-        }
-
-        // Bright center line
-        ctx.strokeStyle = hexToRgba(tint, 0.8)
-        ctx.lineWidth = 2.5
-        this.traceConnectionPath(ctx, geom)
-        ctx.stroke()
-        break
-      }
-
-      case 'sparkle': {
-        const sparkleCount = 6
-        const cycle = 1800
-        for (let i = 0; i < sparkleCount; i++) {
-          const offset = i / sparkleCount
-          const localT = ((time + offset * cycle) % cycle) / cycle
-          const pos = this.getPathPoint(geom, localT)
-          const fade = Math.sin(localT * Math.PI)
-
-          ctx.fillStyle = `rgba(255, 255, 255, ${fade})`
-          ctx.beginPath()
-          ctx.arc(pos.x, pos.y, 1.5 + fade * 1.5, 0, Math.PI * 2)
-          ctx.fill()
-
-          ctx.fillStyle = hexToRgba(tint, fade * 0.5)
-          ctx.beginPath()
-          ctx.arc(pos.x, pos.y, 3 + fade * 3, 0, Math.PI * 2)
-          ctx.fill()
-        }
-
-        // Subtle glow line underneath
-        ctx.strokeStyle = hexToRgba(base, 0.2)
-        ctx.lineWidth = 4
-        this.traceConnectionPath(ctx, geom)
-        ctx.stroke()
-        break
-      }
-
-      case 'energy-beam': {
-        const intensity = 0.6 + 0.4 * Math.sin(time * 0.004)
-
-        // Outer aura
-        ctx.strokeStyle = hexToRgba(base, 0.2 * intensity)
-        ctx.lineWidth = 14
-        this.traceConnectionPath(ctx, geom)
-        ctx.stroke()
-
-        // Mid glow
-        ctx.strokeStyle = hexToRgba(lightenHex(base, 0.2), 0.4 * intensity)
-        ctx.lineWidth = 8
-        ctx.stroke()
-
-        // Core beam
-        ctx.strokeStyle = hexToRgba(tint, 0.9 * intensity)
-        ctx.lineWidth = 3
-        ctx.stroke()
-
-        // Traveling energy packet
-        const cycle = 1200
-        const animT = (time % cycle) / cycle
-        const pos = this.getPathPoint(geom, animT)
-
-        ctx.fillStyle = `rgba(255, 255, 255, ${0.8 * intensity})`
-        ctx.beginPath()
-        ctx.arc(pos.x, pos.y, 3, 0, Math.PI * 2)
-        ctx.fill()
-
-        ctx.fillStyle = hexToRgba(tint, 0.4 * intensity)
-        ctx.beginPath()
-        ctx.arc(pos.x, pos.y, 6, 0, Math.PI * 2)
-        ctx.fill()
-        break
-      }
-
-      case 'neon-dash': {
-        const dashLen = 10
-        const gapLen = 6
-        const totalLen = dashLen + gapLen
-        const speed = 0.06
-        const offset = -((time * speed) % totalLen)
-
-        ctx.save()
-        ctx.setLineDash([dashLen, gapLen])
-        ctx.lineDashOffset = offset
-
-        // Neon glow layers
-        ctx.shadowColor = base
-        ctx.shadowBlur = 12
-        ctx.strokeStyle = hexToRgba(base, 0.5)
-        ctx.lineWidth = 5
-        this.traceConnectionPath(ctx, geom)
-        ctx.stroke()
-
-        ctx.shadowBlur = 6
-        ctx.strokeStyle = hexToRgba(tint, 0.8)
-        ctx.lineWidth = 3
-        ctx.stroke()
-
-        ctx.shadowBlur = 0
-        ctx.strokeStyle = this.skin.anchors.stroke
-        ctx.lineWidth = 1.5
-        ctx.stroke()
-
-        ctx.restore()
-        break
-      }
-
-      case 'strands': {
-        // Rope of luminous strands helically wound around the connection, colored
-        // from the active theme's palette. The render lives in a pure helper so it
-        // can be exercised against any path sampler (see connectionAnimation.ts);
-        // here we feed it the live ConnectionGeometry samplers. On a dark canvas we
-        // switch on additive blending so overlaps bloom toward white like the
-        // reference; on a light canvas that would wash out, so it stays off.
-        // Size the rope to the connection: a long run gets a wider, airier weave,
-        // a short one stays tight. Clamped so it never collapses or overwhelms.
-        const strandSpan = Math.hypot(toX - fromX, toY - fromY)
-        drawStrands(ctx, {
-          pointAt: (t) => this.getPathPoint(geom, t),
-          // Central-difference tangent off the (proven) point sampler — robust for
-          // every path shape, including waypointed ones.
-          tangentAt: (t) => {
-            const a = this.getPathPoint(geom, Math.max(0, t - 0.01))
-            const b = this.getPathPoint(geom, Math.min(1, t + 0.01))
-            const dx = b.x - a.x, dy = b.y - a.y
-            const len = Math.hypot(dx, dy) || 1
-            return { x: dx / len, y: dy / len }
-          },
-          colors: strandColors,
-          timeMs: time,
-          // Tuned from a playground config (amplitude .25, waviness .65,
-          // thickness .35, glow .7, taper 5.6, spread .2, intensity .2, scale .55,
-          // speed .45), mapped to px against the connection length.
-          radius: Math.max(4, Math.min(14, strandSpan * 0.021)),
-          twist: 1.04,
-          thickness: 1.35,
-          glow: 2.7,
-          taper: 3.1,
-          speed: 0.002,
-          spread: 0.2,
-          intensity: 0.2,
-          additive: isDarkColor(this.skin.canvas.bg),
-          spine: true, // the connection line is part of the effect
-        })
-        break
-      }
-
-      case 'electric': {
-        // A turbulent electric arc wriggling along the line — the canvas take on the
-        // SVG turbulence/displacement "electric border". The path is displaced
-        // perpendicular by a summed-sine fractal (three octaves) that flows over
-        // time, tapered to nothing at the ends so it meets the shapes, and drawn as
-        // an outer glow → mid arc → white-hot core, with a subtle flicker.
-        const N = 64
-        const tt = time * 0.001
-        const span = Math.hypot(toX - fromX, toY - fromY)
-        const amp = Math.max(3, Math.min(8, span * 0.02))
-        const flick = 0.72 + 0.28 * Math.sin(time * 0.021) * Math.sin(time * 0.037)
-        const ec = electricColor
-
-        const traceArc = (aScale: number, seed: number, spd: number) => {
-          ctx.beginPath()
-          for (let i = 0; i <= N; i++) {
-            const t = i / N
-            const p = this.getPathPoint(geom, t)
-            const tan = this.getPathTangent(geom, t)
-            const nx = -tan.y, ny = tan.x
-            const env = Math.sin(t * Math.PI) // → 0 at both ends
-            const noise =
-              Math.sin(t * 8 * Math.PI + seed + tt * spd) +
-              0.55 * Math.sin(t * 17 * Math.PI + seed * 1.7 - tt * spd * 1.4) +
-              0.3 * Math.sin(t * 33 * Math.PI + seed * 2.3 + tt * spd * 1.9)
-            const d = noise * amp * aScale * env
-            const x = p.x + nx * d, y = p.y + ny * d
-            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y)
-          }
-        }
-
-        ctx.save()
-        ctx.lineCap = 'round'
-        ctx.lineJoin = 'round'
-        // outer glow
-        ctx.shadowColor = ec
-        ctx.shadowBlur = 15
-        ctx.strokeStyle = hexToRgba(ec, 0.42 * flick)
-        ctx.lineWidth = 4.5
-        traceArc(1, 0, 7); ctx.stroke()
-        // second, tighter arc offset the other way
-        ctx.shadowBlur = 9
-        ctx.strokeStyle = hexToRgba(ec, 0.6 * flick)
-        ctx.lineWidth = 2.4
-        traceArc(0.62, 2.4, -6); ctx.stroke()
-        // white-hot core
-        ctx.shadowBlur = 6
-        ctx.strokeStyle = hexToRgba(lightenHex(ec, 0.72), 0.95 * flick)
-        ctx.lineWidth = 1.4
-        traceArc(1, 0, 7); ctx.stroke()
-        ctx.restore()
-        break
-      }
-    }
+    const type = (this.objectMap.get(conn.fromId) ?? this.objectMap.get(conn.toId))?.type
+    const colors = signalPalette(resolveConnectionAnimation(this.skin), this.motion, type)
+    drawConnectionEffect(ctx, this.connectionHighlightStyle, this.connectionAnimationTime, this.connectionIndex.get(conn.id) ?? 0,
+      this.skin, colors, this.motion, {
+        pointAt: t => this.getPathPoint(geom, t),
+        tangentAt: t => this.getPathTangent(geom, t),
+        trace: () => this.traceConnectionPath(ctx, geom),
+        label: this.motion && this.connectionHighlightStyle === 'traveling-dot' && this.lineText(conn)
+          ? this.connectionLabelPlacement(conn, geom).box : undefined,
+      })
   }
 
   private renderAnchorDotsForShape(

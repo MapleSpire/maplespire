@@ -31,16 +31,16 @@ describe('gallery manifest transport', () => {
     expect(validateThemePayload({ ...input, assets })).toBeNull()
     let row: Record<string, unknown> = {}
     query.mockImplementation((_sql: string, args: unknown[]) => {
-      if (args?.length === 8) {
-        row = { ...input, sdk_version: input.sdkVersion, base_config: JSON.parse(String(args[6])) }
+      if (args?.length === 9) {
+        row = { ...input, revision: 1, publisher_user_id: args[8], sdk_version: input.sdkVersion, base_config: JSON.parse(String(args[6])) }
       }
       return { rows: [row] }
     })
-    const published = await publishTheme({ ...input, assets })
+    const published = await publishTheme({ ...input, assets }, 'publisher')
     expect(published).toMatchObject({ ...input, assets })
-    expect(published.baseConfig).toEqual(input.baseConfig)
+    expect(published?.baseConfig).toEqual(input.baseConfig)
     expect((await getTheme(input.id))?.assets).toEqual(assets)
-    await publishTheme(input)
+    await publishTheme(input, 'publisher')
     const updated = await getTheme(input.id)
     expect(updated?.assets).toBeUndefined()
     expect(updated?.baseConfig).toEqual(input.baseConfig)

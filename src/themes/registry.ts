@@ -77,6 +77,13 @@ export function canvasVariant(skin: SkinConfig, theme = getTheme(skin.id)) {
   if (theme && !isCommunityTheme(theme) && theme[skin.appearance ?? 'light'] === skin) return theme.canvas2d
 }
 
+/** Ignore copied ids and community code, just as for the artwork. */
+export function connectionMotionFor(skin: SkinConfig) {
+  const theme = getTheme(skin.id)
+  const mode = skin.appearance ?? 'light'
+  if (theme && !isCommunityTheme(theme) && theme[mode] === skin) return theme.plugin.connectionMotion?.[mode]
+}
+
 export function isCommunityTheme(theme: Theme): boolean {
   return theme.plugin.meta.trust === 'community'
 }

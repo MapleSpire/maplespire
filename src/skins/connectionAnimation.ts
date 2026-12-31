@@ -141,7 +141,7 @@ export function isDarkColor(hex: string): boolean {
 }
 
 /** Blend a `#RRGGBB` toward white by `amt` (0..1); pass-through for anything else. */
-function lighten(hex: string, amt: number): string {
+export function lighten(hex: string, amt: number): string {
   if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return hex
   const ch = (i: number) => {
     const c = parseInt(hex.slice(i, i + 2), 16)

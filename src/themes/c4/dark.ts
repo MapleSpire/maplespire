@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../../skins/types'
+import { perspectiveBar } from '../perspectives'
 import { c4Node, c4Skin } from './light'
 
 const ACCENT = '#FBBF24' // amber, one step brighter for the night canvas
@@ -196,27 +197,10 @@ export const c4SkinDark: SkinConfig = {
     styleColor: '#A78BFA',
     text: '#FFFFFF',
   },
-  bottomBar: {
-    ...c4Skin.bottomBar,
-    technology: {
-      React: '#61DAFB',
-      'Node.js': '#3FA13F',
-      'Socket.io': '#9CA3AF',
-      'Firebase Auth': '#FFCA28',
-      S3: '#FF9900',
-      PostgreSQL: '#5B91C9',
-      Redis: '#F0584B',
-      'Pub/Sub': '#5C9DFF',
-      Go: '#22C7E8',
-      'Cloud Scheduler': '#5C9DFF',
-    },
-    status: {
-      live: '#4ADE80',
-      draft: '#64748B',
-      down: '#F87171',
-      unstable: ACCENT,
-    },
-  },
+  bottomBar: perspectiveBar(
+    ['#FFD567', '#57E9FC', '#FF818E', '#57F0B1', '#C8A4FF', '#FF9A58', '#8AC0FF', '#CCD6E6'],
+    { span: 0.56, inset: 5, height: 7, outline: '#052954' }, 8,
+  ),
   three: {
     board: { home: 'sky', scenery: 'atlas', town: 'blueprint' },
   },

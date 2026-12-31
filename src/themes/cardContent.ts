@@ -17,8 +17,9 @@ import type { ObjectTextBounds } from '../canvas/objectContentLayout'
 import { objectShortDescription } from '../lib/objectDescription'
 import { technologyNamesOf } from '../lib/technologyUsage'
 import { diagramFonts as font, diagramText } from './diagramText'
+import { blueprintLayout } from './c4/blueprint'
 import { line, paint, type Ctx } from './ink'
-import type { Illustration, Glyph } from './illustration'
+import type { Face, Illustration } from './illustration'
 
 function fitsCard({ size }: C4Object) {
   return size.width >= 100 && size.height >= 76
@@ -31,24 +32,21 @@ export function shapeSummary(object: C4Object, compactArt?: Illustration) {
   return objectShortDescription(object)
 }
 
-/** Keep measured multi-line text and the technology badge when space is
- * tight in detailed mode. Pinned cylinder icons need the lid-aware layout. */
+/** Use the same illustrated composition for a pinned logo and an automatic glyph. */
 export function usesCardContent(
-  art: Illustration, object: C4Object, compact: boolean, hasLogo: boolean, explicitIcon: boolean,
+  art: Illustration, object: C4Object, compact: boolean,
 ) {
   const { width, height } = object.size
+  if (art.kind === 'c4') return true
   if (!fitsCard(object)) return false
-  if (art.kind === 'c4') {
-    return object.scope !== 'external' && (object.type === 'app' || (object.type === 'store' && !explicitIcon))
-  }
   if (art.header && !art.header(width, height)) return false
-  return compact || (height >= 110 && !hasLogo)
+  return compact || height >= 110
 }
 
 interface CardData {
   object: C4Object
   art: Illustration
-  glyph: Glyph
+  face?: Face
   dark: boolean
   compact: boolean
   brief?: string
@@ -59,21 +57,22 @@ interface CardData {
   editingTitle: boolean
   editingDescription: boolean
   explicitIcon: boolean
+  technologyIcon?: (x: number, y: number) => void
   icon: (x: number, y: number, size: number, color: string, dark: boolean) => void
 }
 
 /** Illustrated cards share the same content contract. Each composition owns
  * its typography and spacing. Geometry stays in the diagram's world units. */
 export function cardContent(c: Ctx, data: CardData): ObjectTextBounds {
-  const { object, art, glyph, dark, compact, brief, editingTitle, editingDescription, icon } = data
+  const { object, art, dark, compact, brief, editingTitle, editingDescription, icon } = data
   const { x, y } = object.position
   const { width: w, height: h } = object.size
-  const cx = w / 2, api = glyph === 'api', store = glyph === 'sql'
-  const face = art.face?.(glyph, dark)
+  const cx = w / 2
+  const face = data.face
   const ink = face?.text ?? '#ffffff'
   const sub = face?.sub ?? '#e1f9ff'
   const accent = face?.accent ?? '#edfaff'
-  const tech = compact ? '' : technologyNamesOf(object).join(' · ')
+  const tech = compact ? '' : data.technologyIcon && !art.header ? data.type : technologyNamesOf(object).join(' · ')
   const title = object.name
   const room = w - 20
   const scale = Math.min(1, h / 132, w / 165)
@@ -85,28 +84,31 @@ export function cardContent(c: Ctx, data: CardData): ObjectTextBounds {
   c.translate(x, y)
   c.lineJoin = c.lineCap = 'round'
   if (art.kind === 'c4') {
-    const cylinder = store && !data.explicitIcon
-    if (!cylinder) icon(cx, h * 0.212, capIcon(h * 0.24), accent, true)
-    heading = diagramText(c, title, cx, h * (cylinder ? 0.366 : 0.458), room,
-      { size: (api ? 26 : 21) * scale, ink, weight: 750, spacing: -0.56, editing: editingTitle })
-    const kind = object.type === 'app' || store ? data.container : data.type
-    const info = compact ? data.type : w < 196 && tech ? tech : [kind, tech].filter(Boolean).join(' · ')
-    diagramText(c, '[' + info + ']', cx, h * (cylinder ? 0.53 : 0.625), w - 18,
-      { size: (w < 196 ? 15.5 : 13.1) * scale, ink: sub, family: font.mono, weight: 540 })
-    const rule = h * (cylinder ? 0.64 : 0.724)
-    line(c, [20, rule, w - 20, rule], '#97d3ff94', 1)
-    if (brief) description = diagramText(c, brief, cx, h * (cylinder ? 0.762 : 0.839), w - 18,
-      { size: 13.55 * scale, ink, weight: 510, editing: editingDescription })
+    const layout = blueprintLayout(object.type, w, h, data.explicitIcon)
+    const slot = layout.icon
+    if (slot) icon(slot.x, slot.y, slot.size, accent, true)
+    const textWidth = Math.max(1, layout.width - 18)
+    const inset = Math.min(20, layout.width * 0.1)
+    heading = diagramText(c, title, cx, layout.title, Math.max(1, layout.width - 20),
+      { size: 21 * layout.scale, ink, weight: 750, spacing: -0.56 * layout.scale, editing: editingTitle })
+    const kind = object.type === 'app' || object.type === 'store' ? data.container : data.type
+    const info = compact ? data.type : [kind, tech].filter(Boolean).join(' · ')
+    diagramText(c, '[' + info + ']', cx, layout.type, textWidth,
+      { size: Math.min(13.1 * layout.scale, layout.rule - layout.type), ink: sub, family: font.mono, weight: 540 })
+    const half = layout.width / 2 - inset
+    line(c, [cx - half, layout.rule, cx + half, layout.rule], ink === '#ffffff' ? '#97d3ff94' : '#12345a66', 1)
+    description = diagramText(c, brief ?? '', cx, layout.summary, textWidth,
+      { size: 13.55 * layout.scale, ink, weight: 510, fixedSize: true, editing: editingDescription })
   } else if (art.kind === 'maplespire' && art.header?.(w, h)) {
     const { pad, side } = art.header(w, h)!
-    icon(pad + side / 2, pad + side / 2, side * 0.61, accent, api || dark)
+    icon(pad + side / 2, pad + side / 2, side * 0.61, accent, dark)
     const typeX = pad + side + 11
     const typeWidth = Math.max(0, w - pad - typeX - Math.max(10, data.actionRoom))
     const label = typeWidth < 70 ? data.shortType : data.type
     diagramText(c, label.toLocaleUpperCase(), typeX, pad + side / 2, typeWidth,
-      { size: 11 * scale, ink: sub, weight: 660, left: true, spacing: 0.92 })
+      { size: 11 * scale, ink: sub, weight: 660, left: true, spacing: 0.92, leadingIcon: data.technologyIcon })
     heading = diagramText(c, title, pad, h * 0.565, w - pad * 2,
-      { size: (api ? 28 : 23.5) * scale, ink, weight: 680, left: true, spacing: -0.86, editing: editingTitle })
+      { size: 23.5 * scale, ink, weight: 680, left: true, spacing: -0.86, editing: editingTitle })
     const footer = brief || tech || (compact ? '' : data.type)
     if (footer) {
       const row = h * 0.858
@@ -114,7 +116,7 @@ export function cardContent(c: Ctx, data: CardData): ObjectTextBounds {
       c.translate(pad + 7, row)
       c.scale(0.63, 0.63)
       c.translate(-12, -12)
-      paint(c, 'M3 7 12 2 21 7 12 12ZM3 12 12 17 21 12M3 17 12 22 21 17', null, api ? accent : sub, 1.85)
+      paint(c, 'M3 7 12 2 21 7 12 12ZM3 12 12 17 21 12M3 17 12 22 21 17', null, sub, 1.85)
       c.restore()
       const text = diagramText(c, footer, pad + 23, row, w - pad * 2 - 23,
         { size: 13.5 * scale, ink: sub, weight: 550, left: true, editing: !!brief && editingDescription })
@@ -123,8 +125,8 @@ export function cardContent(c: Ctx, data: CardData): ObjectTextBounds {
   } else {
     const sketch = art.kind === 'graffiti', pixel = art.kind === 'eightbit', neon = art.kind === 'cyberpunk'
     if (neon && !object.links?.length) {
-      const code = { web: '01', mobile: '02', api: '03', sql: '04', worker: '05', actor: '06', system: '07', component: '08' }
-      diagramText(c, code[glyph], 16, 19, 28, { size: 10.7, ink: accent, family: font.mono, weight: 680, left: true })
+      const code = { app: '01', store: '04', actor: '06', system: '07', component: '08' }
+      diagramText(c, code[object.type], 16, 19, 28, { size: 10.7, ink: accent, family: font.mono, weight: 680, left: true })
     }
     if (art.plateIcon) {
       if (data.explicitIcon) {
@@ -132,16 +134,10 @@ export function cardContent(c: Ctx, data: CardData): ObjectTextBounds {
         icon(slot.x, slot.y, slot.size, accent, dark)
       }
     } else {
-      const iconSize = sketch ? (api ? 74 : h < 140 ? 49 : 58) : pixel ? (h < 139 ? 44 : 51) : h * 0.35
-      icon(cx, h * (sketch ? 0.306 : pixel ? 0.316 : 0.281), capIcon(iconSize), accent, dark && !(pixel && api))
+      const iconSize = sketch ? (h < 140 ? 49 : 58) : pixel ? (h < 139 ? 44 : 51) : h * 0.35
+      icon(cx, h * (sketch ? 0.306 : pixel ? 0.316 : 0.281), capIcon(iconSize), accent, dark)
     }
-    if (pixel && api && w >= 150) {
-      for (const px of [38, w - 38]) {
-        line(c, [px, h * 0.32 - 6, px, h * 0.32 + 6], '#fff597', 4)
-        line(c, [px - 6, h * 0.32, px + 6, h * 0.32], '#fff597', 4)
-      }
-    }
-    const size = sketch ? (api ? 43 : h < 140 ? 31 : 35) : pixel ? (api ? 40 : 32) : neon ? (api ? 38 : 28.5) : (api ? 27 : 22)
+    const size = sketch ? (h < 140 ? 31 : 35) : pixel ? 32 : neon ? 28.5 : 22
     const titleY = sketch ? 0.634 : pixel ? 0.619 : neon ? 0.59 : 0.628
     heading = diagramText(c, neon ? title.toUpperCase() : title, cx, h * titleY, w - (pixel ? 32 : neon ? 25 : 20), {
       size: size * scale * (twoRows ? 0.88 : 1), ink, editing: editingTitle,
@@ -151,10 +147,11 @@ export function cardContent(c: Ctx, data: CardData): ObjectTextBounds {
     })
     const baseline = h * (sketch ? 0.846 : pixel ? 0.798 : neon ? 0.788 : 0.815)
     const meta = { size: (sketch ? h < 140 ? 14 : 15.2 : neon ? 15 : 14) * scale, ink: sub, family: font.mono,
-      weight: sketch ? 620 : pixel ? 700 : neon ? 600 : 530 }
+      weight: sketch ? 620 : pixel ? 700 : neon ? 600 : 530, leadingIcon: data.technologyIcon }
     if (twoRows) {
       diagramText(c, tech, cx, h * 0.778, room, { ...meta, size: meta.size * 0.86 })
-      description = diagramText(c, brief!, cx, h * 0.884, w - 36, { size: 12 * scale, ink, weight: 510, editing: editingDescription })
+      description = diagramText(c, brief!, cx, h * (neon || pixel ? 0.868 : 0.884), w - (pixel ? 54 : 36),
+        { size: 12 * scale, ink, weight: 510, editing: editingDescription })
     } else {
       const text = diagramText(c, tech || brief || data.type, cx, baseline, w - 30, { ...meta, editing: !!brief && !tech && editingDescription })
       if (!tech && brief) description = text

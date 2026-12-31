@@ -126,6 +126,7 @@ export interface Scene3dSceneStats {
 
 /** The decoration layer's live state. */
 export interface Scene3dDecorInfo {
+  refreshPending: boolean
   packId: string | null
   density: string | null
   seed: number | null
@@ -420,6 +421,7 @@ export interface Scene3dProbe {
     hasTech: boolean
     title: { font: string; size: number; visible: boolean } | null
     badge: { visible: boolean; scale: number } | null
+    typeVisible: boolean
     foreignFonts: string[]
   }[]
   /** Quality pass "labels": each visible lit connection label plate's four

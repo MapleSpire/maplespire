@@ -13,6 +13,8 @@
 // GNU Affero General Public License for more details.
 
 import { create } from 'zustand'
+import { SKY_VIEW } from '../canvas3d/sky/layout'
+import { boardStyle } from '../canvas3d/boardStyle'
 import { CAMERA_PRESETS } from '../canvas3d/presets'
 import { watchOthersEdits, writeEditsNow } from '../lib/automerge/bridge'
 import { isLowerConnectionId } from '../lib/diagrams/lowerRouting'
@@ -22,6 +24,9 @@ import type { LayoutSolution } from '../lib/layout/graph'
 import type { Diagram } from '../types'
 import { useModelStore } from './modelStore'
 import { useUIStore } from './uiStore'
+import { readActiveTheme } from '../themes/active'
+import { canvasVariant } from '../themes/registry'
+import { objectsForDiagramLayout } from '../themes/shapeSize'
 
 export type AutoLayoutPhase =
   | { kind: 'placing' }
@@ -89,7 +94,7 @@ function drawn(diagramId: string, trim: Trim): DiffableState | null {
       // Absent from older documents until our own write adds it, empty.
       lowerRouting: diagram.lowerRouting ?? {},
       defaultConnectionShape: diagram.defaultConnectionShape,
-      detailsOnHover: useUIStore.getState().canvasViewMode === '2d' && diagram.detailsOnHover === true,
+      detailsOnHover: diagram.detailsOnHover === true,
     }],
   }
 }
@@ -118,7 +123,7 @@ function watch(diagramId: string, trim: Trim, { othersMayMove = false } = {}): (
   const scope = undoHistory.scope
   const from = board()
   const before = drawn(diagramId, trim)
-  const othersEdited = watchOthersEdits(from === '2d' ? '2d' : '3d')
+  const othersEdited = watchOthersEdits()
   return () => {
     const after = drawn(diagramId, trim)
     if (!before || !after || undoHistory.scope !== scope || board() !== from) return 'elsewhere'
@@ -168,9 +173,20 @@ export const useAutoLayoutStore = create<AutoLayoutState>((set, get) => {
     const model = useModelStore.getState()
     const diagram = model.getCurrentDiagram()
     if (latestRun !== run || diagram?.id !== diagramId) return null
-    const ctx = { objects: model.objects, connections: model.connections, groups: model.groups }
     const ui = useUIStore.getState()
-    const view = { space: ui.canvasViewMode, cameraRx: CAMERA_PRESETS[ui.cameraPreset].rx }
+    const { skin } = readActiveTheme()
+    const sky = ui.cameraPreset === 'iso' && boardStyle(skin).home === 'sky'
+    const preset = CAMERA_PRESETS[ui.cameraPreset]
+    const view = {
+      space: ui.canvasViewMode,
+      cameraRx: sky ? SKY_VIEW.polar : preset.rx,
+      cameraRz: sky ? SKY_VIEW.azimuth : preset.rz,
+    }
+    const art = view.space === '2d' ? canvasVariant(skin)?.art : '3d'
+    const ctx = {
+      objects: objectsForDiagramLayout(art, diagram, model.objects),
+      connections: model.connections, groups: model.groups,
+    }
     const write = (result: Pick<LayoutSolution, 'layouts' | 'connPatches'>) => {
       useModelStore.getState().applyDiagramLayout(
         diagram.id,

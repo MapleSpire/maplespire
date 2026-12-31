@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { Color } from 'three';
+import { neonColors } from '../../skins/neonColors';
 
 // A mood lights the sky, the sea of clouds, the land and the city together.
 // Studio follows the hour of the page. Neon City and 8-Bit Retro each keep
@@ -55,6 +56,11 @@ const recipes = {
     lit: '#6c7aa8', shade: '#262e52', deep: '#0c1022', haze: '#232746',
     glow: '#ff9d45', accent: '#ffb060', sky: '#7f90c8', ground: '#4a3c4c',
     key: 0.95, fill: 0.74, night: 1, stars: 1, fog: 0.0135,
+  },
+  neonDay: {
+    ...neonColors.sunrise,
+    glow: '#ffe325', accent: '#00cfe3', sky: '#effbff', ground: '#a6c5e4',
+    key: 2.74, fill: 1.65, neon: 1, fog: 0.011,
   },
   neon: {
     zenith: '#020810', horizon: '#11617a', halo: '#27bdcb', sun: '#fff8dc',

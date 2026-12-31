@@ -386,7 +386,7 @@ void main() {
   }
   vec3 c = mix(back * (1.0 - cloud.a) + cloud.rgb, solid * (1.0 - front.a) + front.rgb, cover);
 
-  if (neon > 0.) c = mix(c, streets(rd, uv, solid, cover, landDist), neon);
+  if (neon > 0.) c = mix(c, streets(rd, uv, solid, cover, landDist, s), neon);
   c = mist(c, uv, s);
   color = vec4(coarse ? dither(c, uv) : c, 1.0);
 }

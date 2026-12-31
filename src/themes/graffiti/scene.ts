@@ -29,6 +29,12 @@ export function inkBox(x: number, y: number, w: number, h: number, r = 6, k = 1)
   p.closePath()
   return p
 }
+export const leafOutline = [
+  [0, -10], [2, -5], [4, -6], [3, -1], [7, -5], [7, -2], [10, -2], [8, 1], [9, 2], [4, 4], [5, 6],
+  [0, 5], [-5, 6], [-4, 4], [-10, 1], [-8, 0], [-10, -3], [-7, -2], [-6, -5], [-3, -2], [-4, -7], [-2, -5],
+]
+const contour = 'M' + leafOutline.map(v => v.join(' ')).join('L') + 'Z'
+
 export function leaf(c: Ctx, x: number, y: number, a: number, s: number, fill: string, ink: string) {
   c.save()
   c.translate(x, y)
@@ -36,7 +42,7 @@ export function leaf(c: Ctx, x: number, y: number, a: number, s: number, fill: s
   c.scale(s, s)
   paint(
     c,
-    'M0 -10L2 -5L4 -6L3 -1L7 -5L7 -2L10 -2L8 1L9 2L4 4L5 6L0 5L-5 6L-4 4L-10 1L-8 0L-10 -3L-7 -2L-6 -5L-3 -2L-4 -7L-2 -5Z',
+    contour,
     fill,
     ink,
     0.68,

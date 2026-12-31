@@ -19,6 +19,7 @@ import { useThemeStore } from '../stores/themeStore'
 import { filterAndMergeDiagramData } from '../lib/viewLayouts'
 import { themeFor3d } from '../plugins/theme3d'
 import { resolveSceneDecor } from '../canvas3d/decor/decorSpec'
+import { measureCanvasSafeInsets } from '../components/diagram/canvasSafeArea'
 import { WebglFallback } from '../components/diagram/WebglFallback'
 import { bindScenePreferences } from '../components/diagram/scenePreferences'
 import type { ShareSnapshot, ShareDiagram } from '../lib/share/types'
@@ -64,6 +65,7 @@ function Viewer3DOverlay({
   const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const sceneRef = useRef<Scene3D | null>(null)
+  const detailReceiver = useRef<DetailReceiver>(null)
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
   const onSelectRef = useRef(onSelect)
@@ -87,16 +89,16 @@ function Viewer3DOverlay({
           scene?.setSelection(item ? [item.id] : [])
         }
         scene = new Scene3D(canvas, {
+          onDetail: detail => detailReceiver.current?.(detail),
           onObjectSelect: (id) => select(id ? { id, type: 'object' } : null),
           onGroupSelect: (id) => select(id ? { id, type: 'group' } : null),
           onConnectionSelect: (id) => select(id ? { id, type: 'connection' } : null),
-          onObjectMove: noop,
-          onGroupMove: noop,
         })
         sceneRef.current = scene
         unbindPreferences = bindScenePreferences(scene)
         if (sharedSceneRef) sharedSceneRef.current = scene
         scene.setResolvedTheme(useThemeStore.getState().resolved)
+        scene.setSafeAreaProvider(() => measureCanvasSafeInsets(canvas))
         scene.setReadonly(true)
         scene.setShowGrid(false)
         scene.setSize(wrap.clientWidth, wrap.clientHeight)
@@ -144,7 +146,7 @@ function Viewer3DOverlay({
       scene.setConnectionHighlightStyle(sd.connectionHighlightStyle ?? 'traveling-dot')
       scene.setConnectionAnimationsEnabled(sd.connectionAnimationsEnabled ?? true)
       scene.setSceneDecor(resolveSceneDecor(sd))
-      scene.setData(filteredObjects, filteredConnections, filteredGroups)
+      scene.setData(filteredObjects, filteredConnections, filteredGroups, undefined, { detailsOnHover: sd.detailsOnHover })
     })
     scene.frame(true)
   }, [ready, sd, snapshot, skin])
@@ -173,6 +175,7 @@ function Viewer3DOverlay({
 
   return (
     <div ref={wrapRef} data-testid="viewer-canvas-3d" className="absolute inset-0 z-[5]">
+      {sd.detailsOnHover && <DiagramHoverCard key={sd.id} receiver={detailReceiver} />}
       <canvas ref={canvasRef} dir="ltr" className="block h-full w-full" style={{ touchAction: 'none' }} />
     </div>
   )

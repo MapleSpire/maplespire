@@ -13,9 +13,18 @@
 // GNU Affero General Public License for more details.
 
 import { describe, expect, it } from 'vitest'
-import { boardCaption, fitTitle, titleTransform } from './boardType'
+import { boardCaption, drumRadius, fitTitle, lidTitle, titleTransform } from './boardType'
 
 const measure = (value: string, em: number) => Array.from(value).length * em * .5
+it('fits the demo store name on a legacy lid and grows the drum with the diagram size', () => {
+  const small = drumRadius({ width: 160, height: 100 })
+  expect(lidTitle('Session cache', small, measure).text).toBe('Session\ncache')
+  const large = drumRadius({ width: 200, height: 158 })
+  expect(large).toBeGreaterThan(small)
+  expect(large * 2).toBeLessThanOrEqual(158)
+  expect(lidTitle('Session cache', large, measure).text).toBe('Session cache')
+})
+
 it('keeps explicit breaks in cable captions without changing title layout', () => {
   const pasted = '  réserve\r\n  un\tbillet \n'
   expect(boardCaption(pasted)).toBe('réserve\nun billet')

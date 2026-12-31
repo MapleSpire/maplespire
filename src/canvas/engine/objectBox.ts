@@ -73,10 +73,11 @@ export function clipGroupAccentToBox(
 export function clipObjectAccentToBox(
   ctx: CanvasRenderingContext2D,
   box: ObjectAccentBox,
+  cap?: number,
 ): void {
   const { x, y, w, h, cornerRadius, isStore } = box
   if (isStore) {
-    buildCylinderPath(ctx, x, y, w, h, storeCapRy(w, h))
+    buildCylinderPath(ctx, x, y, w, h, cap ?? storeCapRy(w, h))
   } else {
     buildRoundRectPath(ctx, x, y, w, h, cornerRadius)
   }

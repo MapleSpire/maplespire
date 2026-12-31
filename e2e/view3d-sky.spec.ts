@@ -49,13 +49,13 @@ async function landed(page: Page) {
 
 const pickTheme = (page: Page, theme: string) => page.getByTestId('diagram-skin-select').selectOption(theme)
 
-async function openSky(page: Page, tag: string, reopen = false) {
+async function openSky(page: Page, tag: string, reopen = false, source = DSL) {
   await enterAppWorkspace(page, `e2e-sky-${tag}-${Date.now()}@example.com`)
   await page.getByTestId('nav-menu').click()
   await page.getByTestId('nav-diagrams').click()
   await page.getByTestId('create-diagram-button').click()
   await page.getByTestId('create-import').click()
-  await page.getByTestId('import-textarea').fill(DSL)
+  await page.getByTestId('import-textarea').fill(source)
   await page.getByTestId('import-parse').click()
   await page.getByTestId('import-generate').click()
   await page.waitForURL('**/diagram/**', { timeout: 60_000 })
@@ -65,7 +65,7 @@ async function openSky(page: Page, tag: string, reopen = false) {
   await landed(page)
   // coming from another world, the camera takes the opening shot of this one
   const { azimuth, polar, fov } = await page.evaluate(() => window.__scene3d!.getPose())
-  expect([azimuth, polar, fov].map(Math.round)).toEqual([45, 66, 52])
+  expect([azimuth, polar, fov].map(Math.round)).toEqual([34, 52, 44])
 }
 
 /** The middle of a shape as the pointer meets it, and an empty place. */
@@ -281,7 +281,15 @@ test('roof labels settle even when the first frame arrives after the whole camer
   const faces = () => page.evaluate(() => window.__scene3d!.nodeFaces())
   const initial = await faces()
   const pose = await page.evaluate(() => window.__scene3d!.getPose())
-  await page.evaluate(distance => window.__scene3d!.setPose({ distance }), pose.distance / 4)
+  // A tight fit can already show descriptions. Start the reset on the
+  // opposite side of that threshold, regardless of the initial viewport.
+  const zoom = (factor: number) => page.evaluate(distance => window.__scene3d!.setPose({ distance }), pose.distance * factor)
+  await zoom(6)
+  const far = await faces()
+  await zoom(.25)
+  const near = await faces()
+  expect(near).not.toEqual(far)
+  if (near.every((face, i) => face.badge?.scale === initial[i].badge?.scale)) await zoom(6)
   expect(await faces()).not.toEqual(initial)
 
   // As after a cold shader compile, no intermediate animation frame is available.
@@ -296,23 +304,182 @@ test('roof labels settle even when the first frame arrives after the whole camer
   expect(await faces()).toEqual(initial)
 })
 
-test('the mark and the name of a roof show from afar, whatever the zoom', async ({ page }) => {
+test('Neon placement preview follows the pointer and cancels without writing a layout', async ({ page }) => {
+  await openSky(page, 'drag')
+  await pickTheme(page, 'cyberpunk')
+  await landed(page)
+  const { x, y, id } = await places(page)
+  const snapshot = () => page.evaluate(id => ({
+    position: window.__scene3d!.nodeWorldPos(id)!,
+    builds: window.__scene3d!.connLabelPerf().connBuilds,
+    saved: window.__modelStore!.getState().getCurrentDiagram()!.layouts3d,
+  }), id)
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  const before = await snapshot()
+  await page.mouse.move(x + 24, y, { steps: 24 })
+  expect((await snapshot()).position).not.toEqual(before.position)
+  await page.mouse.move(x + 80, y + 45, { steps: 12 })
+  const held = await snapshot()
+  expect(held.position).not.toEqual(before.position)
+  expect(held.saved).toEqual(before.saved)
+  expect(held.builds).toBe(before.builds)
+  await page.evaluate(({ x, y }) => {
+    document.elementFromPoint(x, y)!.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true }))
+  }, { x, y })
+  expect(await snapshot()).toEqual(before)
+  await page.mouse.up()
+  expect((await snapshot()).saved).toEqual(before.saved)
+})
+
+test('a Neon drop inside the board refreshes the ground without rebuilding the scene', async ({ page }) => {
+  await openSky(page, 'drop')
+  await pickTheme(page, 'cyberpunk')
+  await landed(page)
+  const { id, x, y } = await places(page)
+  const snapshot = () => page.evaluate(id => {
+    const scene = window.__scene3d!
+    return {
+      builds: scene.perfInfo().builds,
+      routes: scene.connLabelPerf().connBuilds,
+      position: scene.nodeWorldPos(id),
+      saved: window.__modelStore!.getState().getCurrentDiagram()!.layouts3d?.[id]?.position,
+    }
+  }, id)
+  const before = await snapshot()
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 18, y, { steps: 6 })
+  await page.mouse.up()
+  await page.waitForFunction(({ id, routes }) => {
+    const scene = window.__scene3d!
+    return window.__modelStore!.getState().getCurrentDiagram()!.layouts3d?.[id] &&
+      scene.connLabelPerf().connBuilds > routes && !scene.decorInfo().refreshPending
+  }, { id, routes: before.routes })
+  const after = await snapshot()
+  expect(after.position).not.toEqual(before.position)
+  expect(after.position).toEqual(after.saved)
+  expect(after.builds).toBe(before.builds)
+
+  // The same placement action must still refit a board that is too small,
+  // and release the extra space when the move is undone.
+  const board = await page.evaluate(() => window.__scene3d!.boardInfo()!)
+  await page.evaluate(({ id, board }) => {
+    const position = { x: Math.ceil(board.x + 3 * board.w), y: 0 }
+    window.__modelStore!.getState().updatePlacementsBatch({ objects: [{ id, position }] })
+  }, { id, board })
+  await expect.poll(() => page.evaluate(() => window.__scene3d!.boardInfo()!.w)).toBeGreaterThan(board.w * 2)
+  await page.getByTestId('toolpill-undo').click()
+  await expect.poll(() => page.evaluate(() => window.__scene3d!.boardInfo()!.w)).toBeLessThan(board.w * 1.5)
+  expect((await snapshot()).position).toEqual(after.position)
+})
+
+test('3D auto-layout fits the new boxes without resizing the 2D diagram', async ({ page }) => {
+  await openSky(page, 'layout')
+  const original = await page.evaluate(() => window.__modelStore!.getState().getCurrentDiagram()!.layouts)
+  await page.evaluate(() => window.__scene3d!.setPose({ targetX: 10000 }))
+  await page.getByTestId('auto-layout').click()
+  await page.waitForFunction(() => {
+    const s = window.__scene3d!
+    const placements = window.__modelStore!.getState().getCurrentDiagram()!.layouts3d
+    return placements && Object.keys(placements).length >= 4 && !s.isCameraAnimating() && s.getPose().targetX !== 10000
+  })
+  const { layouts, inside } = await page.evaluate(() => ({
+    layouts: window.__modelStore!.getState().getCurrentDiagram()!.layouts,
+    inside: window.__scene3d!.nodeScreenBoxes().every(b =>
+      b.x >= 0 && b.y >= 0 && b.x + b.w <= innerWidth && b.y + b.h <= innerHeight),
+  }))
+  expect(layouts).toEqual(original)
+  expect(inside).toBe(true)
+})
+
+test('details on hover follow shapes and unlabelled cables on the 3D board', async ({ page }) => {
+  await openSky(page, 'hover')
+  const toggle = page.getByTestId('diagram-details-on-hover')
+  const card = page.getByTestId('diagram-hover-card')
+  const { x, y, id, empty } = await places(page)
+  const name = await page.evaluate(id => window.__modelStore!.getState().objects.find(o => o.id === id)!.name, id)
+  await page.mouse.move(x, y)
+  await expect(card).toHaveCount(0)
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await page.mouse.move(x, y)
+  await expect(card).toContainText(name)
+  const bar = await page.getByTestId('pill-zone').boundingBox()
+  const box = await card.boundingBox()
+  expect(box!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height)
+  expect(box!.y).toBeLessThan(bar!.y + bar!.height + 100)
+  expect(Math.abs(box!.x + box!.width / 2 - bar!.x - bar!.width / 2)).toBeLessThan(2)
+  await expect(page.locator('.sky-tag[data-shown="true"]')).toHaveCount(0)
+  await page.mouse.move(...empty)
+  await expect(card).toHaveCount(0)
+  // The card closes immediately, but the building and camera keep moving.
+  // Aim inside a visible cable once the building is back in place.
+  await expect.poll(() => page.evaluate(() => window.__scene3d!.skyInfo()!.open.length)).toBe(0)
+  const wire = await page.evaluate(() => {
+    const s = window.__scene3d!
+    const model = window.__modelStore!.getState()
+    for (let y = 100; y < innerHeight - 135; y += 4) {
+      for (let x = 350; x < innerWidth - 350; x += 5) {
+        const hit = s.pickAt(x, y)
+        if (hit?.kind !== 'connection' || document.elementFromPoint(x, y)?.tagName !== 'CANVAS') continue
+        if (![[2, 0], [-2, 0], [0, 2], [0, -2]].every(([dx, dy]) => {
+          const near = s.pickAt(x + dx, y + dy)
+          return near?.kind === 'connection' && near.id === hit.id
+        })) continue
+        const line = model.connections.find(c => c.id === hit.id)!
+        const name = (id: string) => model.objects.find(o => o.id === id)!.name
+        return { x, y, title: name(line.fromId) + ' → ' + name(line.toId), label: line.label! }
+      }
+    }
+  })
+  if (!wire) throw new Error('No exposed cable')
+  await page.mouse.move(wire.x, wire.y)
+  await expect(card).toContainText(wire.title)
+  await expect(card).toContainText(wire.label)
+  await toggle.click()
+  await page.mouse.move(x, y)
+  await expect(card).toHaveCount(0)
+})
+
+test('Neon keeps known protocols on cables with details on hover, even at distant zoom', async ({ page }) => {
+  await openSky(page, 'protocol', false, DSL.replace('web -> api "calls"', 'web -> api "calls" "HTTPS"'))
+  await pickTheme(page, 'cyberpunk')
+  await landed(page)
+  const labels = () => page.evaluate(() => window.__scene3d!.connLabelStates()
+    .filter(l => l.drawn).map(l => l.textNow))
+  await expect.poll(labels).toContain('calls')
+  const toggle = page.getByTestId('diagram-details-on-hover')
+  await toggle.click()
+  await expect.poll(labels).toEqual(['HTTPS'])
+  const pose = await page.evaluate(() => window.__scene3d!.getPose())
+  for (const factor of [8, 1]) {
+    await page.evaluate(next => window.__scene3d!.setPose(next), { ...pose, distance: pose.distance * factor })
+    await landed(page)
+    await expect.poll(labels).toEqual(['HTTPS'])
+  }
+  await toggle.click()
+  await expect.poll(labels).toContain('calls')
+})
+
+test('the type, mark and name stay on each roof at every zoom', async ({ page }) => {
   await openSky(page, 'roofs')
   const faces = () => page.evaluate(() => window.__scene3d!.nodeFaces())
   const pose = await page.evaluate(() => window.__scene3d!.getPose())
   let closer = 0
-  for (const factor of [1, 0.5, 0.25]) {
+  for (const factor of [6, 1, 0.5, 0.25]) {
     await page.evaluate((next) => window.__scene3d!.setPose(next), { ...pose, distance: pose.distance * factor })
     const all = await faces()
     expect(all.length).toBeGreaterThan(0)
-    for (const { id, title, badge } of all) {
+    for (const { id, title, badge, typeVisible } of all) {
+      expect(typeVisible, `${id} at ${factor}`).toBe(true)
       expect(title?.visible, `${id} at ${factor}`).toBe(true)
       expect(badge?.visible, `${id} at ${factor}`).toBe(true)
     }
-    // the mark leaves room for the type and the description up close
+    // the mark leaves room for the description up close
     const card = all.find((f) => f.kind === 'card')!.badge!.scale
     if (closer) expect(card).toBeLessThanOrEqual(closer)
-    else expect(card).toBeGreaterThan(1.8)
+    else expect(card).toBeGreaterThan(1)
     closer = card
   }
 })

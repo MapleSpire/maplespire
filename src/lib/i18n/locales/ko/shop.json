@@ -7,6 +7,7 @@
       "update": "업데이트",
       "reportTitle": "이 테마 신고하기",
       "byAuthor": "{{author}} 작성",
+      "publisher": "게시자 #{{publisher}}",
       "theCommunity": "커뮤니티에서",
       "removeTitle": "이 테마 제거하기"
     },
@@ -22,7 +23,7 @@
       "loadingGallery": "갤러리 로딩 중…",
       "serverOffline": "갤러리 서버가 오프라인 상태입니다.",
       "startItWith": "시작하려면…",
-      "noThemesYet": "아직 게시된 테마가 없습니다. \"샘플 게시하기\"를 시도해 보세요.",
+      "noThemesYet": "아직 게시된 테마가 없습니다.",
       "install": "설치하기",
       "installWithPrice": "설치하기 · {{price}}",
       "needsNewerApp": "최신 버전의 앱이 필요합니다.",

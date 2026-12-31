@@ -266,7 +266,7 @@ export interface Diagram {
   domainId?: string
   connectionHighlightStyle?: ConnectionHighlightStyle
   connectionAnimationsEnabled?: boolean
-  /** In 2D, keep the protocol on the line and show details on hover. */
+  /** Keep the protocol on the line and show details on hover in both views. */
   detailsOnHover?: boolean
   /** Default line shape for connections that don't set their own `shape`, and the one
    * Auto-layout gives every line. Undefined: 'curved' for a new line, and Auto-layout

@@ -147,6 +147,24 @@ afterEach(() => {
 })
 
 describe('Auto-layout: the quick layout, then the better one', () => {
+  it('passes illustrated sizes and each view’s local overrides to layout', async () => {
+    const diagram = model().getCurrentDiagram()!
+    const objects = model().objects.map(o => ({ ...o, size: { width: 160, height: 100 } }))
+    const layouts = boxes(START)
+    layouts.A.size = objects[0].size
+    useModelStore.setState({ objects, diagrams: [{ ...diagram, skinId: 'c4', layouts }] })
+    await start()
+    const planned = mock.optimize.mock.calls[0][1].objects as C4Object[]
+    expect(planned.map(o => o.size)).toEqual([{ width: 200, height: 150 }, size, objects[2].size])
+    expect(objects[0].size).toEqual({ width: 160, height: 100 })
+    useUIStore.setState({ canvasViewMode: '3d' })
+    const boardSize = { width: 230, height: 140 }
+    useModelStore.setState({ diagrams: [{ ...diagram, layouts, layouts3d: { B: { position: layouts.B.position, size: boardSize } } }] })
+    await start()
+    const board = mock.optimize.mock.calls[1][1].objects as C4Object[]
+    expect(board.map(o => o.size)).toEqual([{ width: 200, height: 150 }, boardSize, objects[2].size])
+  })
+
   it('shows the quick layout at once, the better one when it comes, and one undo takes both back', async () => {
     const search = heldSearch()
     const run = start()
@@ -241,10 +259,10 @@ describe('Auto-layout: the quick layout, then the better one', () => {
     expect(model().diagrams[0].layouts3d?.A?.position.x).toBe(BETTER)
   })
 
-  it('uses the quick layout’s full labels for the 3D search without editing the 2D setting', async () => {
+  it('keeps the compact label setting for the 3D search', async () => {
     useUIStore.setState({ canvasViewMode: '3d' })
     model().updateDiagram('d1', { detailsOnHover: true })
-    const input = { ...model().diagrams[0], detailsOnHover: false }
+    const input = model().diagrams[0]
     mock.optimize.mockResolvedValueOnce({ ...solution(QUICK, 5), input, solution: solution(QUICK, 5) })
     await start()
     expect(mock.search.mock.calls[0][0]).toBe(input)
@@ -540,7 +558,8 @@ describe('Auto-layout: before the quick layout is written', () => {
     expect(drawnAt()).toBe(START)
   })
 
-  it('refuses a compact result if full labels are visible again', async () => {
+  it.each(['2d', '3d'] as const)('refuses a compact result if full labels are visible again in %s', async (canvasViewMode) => {
+    useUIStore.setState({ canvasViewMode })
     model().updateDiagram('d1', { detailsOnHover: true })
     await computedWhile(() => model().updateDiagram('d1', { detailsOnHover: false }))
     expect(drawnAt()).toBe(START)

@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../../skins/types'
+import { perspectiveBar } from '../perspectives'
 import { EIGHTBIT_ANIM } from './light'
 
 /**
@@ -227,31 +228,10 @@ export const eightBitSkinDark: SkinConfig = {
     styleColor: '#E4000F',
     text: '#ffffff',
   },
-  bottomBar: {
-    height: 6,
-    cornerRadius: 0,
-    opacity: 1,
-    technology: {
-      React: '#3CBCFC',
-      'Node.js': '#00D800',
-      'Socket.io': '#8888A0',
-      'Firebase Auth': '#FCE000',
-      S3: '#FF7733',
-      PostgreSQL: '#B86FFF',
-      Redis: '#FF3860',
-      'Pub/Sub': '#3CBCFC',
-      Go: '#00E0E0',
-      'Cloud Scheduler': '#FCE000',
-    },
-    status: {
-      live: '#00D800',
-      draft: '#8888A0',
-      down: '#FF3860',
-      unstable: '#FF9C00',
-    },
-    tagColorMode: 'theme',
-    tagColors: ['#FF3860', '#3CBCFC', '#FCE000', '#00D800', '#B86FFF', '#FF7733'],
-  },
+  bottomBar: perspectiveBar(
+    ['#FCE000', '#3CBCFC', '#FF5471', '#5EF578', '#C898FF', '#FF8C33', '#778CFF', '#D0D2F1'],
+    { span: 0.46, inset: 5, height: 6, outline: '#151541' }, 0, 6,
+  ),
   connectionAnimation: EIGHTBIT_ANIM,
   three: {
     board: { home: 'sky', scenery: 'retro', town: 'arcade', backdrop: '#6d5c86' },

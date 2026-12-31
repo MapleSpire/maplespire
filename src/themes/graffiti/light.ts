@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../../skins/types'
+import { perspectiveBar } from '../perspectives'
 import type { ConnectionAnimationColors } from '../../skins/connectionAnimation'
 
 /** Sketch — a monochrome skin, so lean into the graffiti idea with vivid
@@ -234,31 +235,10 @@ export const graffitiSkin: SkinConfig = {
     styleColor: '#404040',
     text: '#ffffff',
   },
-  bottomBar: {
-    height: 5,
-    cornerRadius: 10,
-    opacity: 1,
-    technology: {
-      React: '#457B9D',
-      'Node.js': '#2A9D8F',
-      'Socket.io': '#555555',
-      'Firebase Auth': '#F4A261',
-      S3: '#E63946',
-      PostgreSQL: '#6A4C93',
-      Redis: '#9B2226',
-      'Pub/Sub': '#457B9D',
-      Go: '#457B9D',
-      'Cloud Scheduler': '#F4A261',
-    },
-    status: {
-      live: '#2A9D8F',
-      draft: '#9CA3AF',
-      down: '#E63946',
-      unstable: '#F4A261',
-    },
-    tagColorMode: 'theme',
-    tagColors: ['#E63946', '#457B9D', '#F4A261', '#2A9D8F', '#9B2226', '#6A4C93'],
-  },
+  bottomBar: perspectiveBar(
+    ['#B97106', '#267993', '#CE3C51', '#197F65', '#794F95', '#D56328', '#4664A8', '#675D68'],
+    { span: 0.49, inset: 3, height: 5, outline: '#FFFAE8' }, 10, 5,
+  ),
   connectionAnimation: GRAFFITI_ANIM,
   renderStyle: {
     solidExternal: true, // quieter colours, not a fade: see contrast.test.ts

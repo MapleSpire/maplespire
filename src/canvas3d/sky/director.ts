@@ -26,6 +26,7 @@ const lights: Record<Hour, Light> = {
   golden: { sky: [-33, 14], key: [-92, 38] },
   dusk: { sky: [-24, 4], key: [-98, 30] },
   night: { sky: [34, 30], key: [-52, 52] },
+  neonDay: { sky: [-21, 5], key: [-74, 39] },
   neon: { sky: [4, 7], key: [-58, 48] },
   retro: { sky: [3, 6], key: [-84, 48] },
   sketch: { sky: [-29, 12], key: [-69, 44] },
@@ -42,7 +43,7 @@ type Parts = { hour: Hour; weight: number }[];
 const hours: Parts = [{ hour: 'golden', weight: 1 }];
 const nightHour = { sketch: 'graphite', atlas: 'blueprint', retro: 'arcade' } as const satisfies Partial<Record<SkyTheme, Hour>>;
 function translate(theme: SkyTheme, hours: Parts, dark: boolean): Parts {
-  if (theme === 'neon') return [{ hour: 'neon', weight: 1 }];
+  if (theme === 'neon') return [{ hour: dark ? 'neon' : 'neonDay', weight: 1 }];
   const page = hours.map(({ hour, weight }) => ({ hour: dark ? afterDark[hour] ?? hour : hour, weight }));
   if (theme === 'daylight') return page;
   const total = page.reduce((sum, { weight }) => sum + weight, 0) || 1;

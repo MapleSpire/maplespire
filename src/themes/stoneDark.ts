@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../skins/types'
+import { cleanDarkBar } from './default/perspectives'
 import { CLEAN_ANIM } from './shared'
 
 /**
@@ -231,31 +232,7 @@ export const stoneDark: SkinConfig = {
     styleColor: '#B89DF2',
     text: '#ffffff',
   },
-  bottomBar: {
-    height: 4,
-    cornerRadius: 8,
-    opacity: 1,
-    technology: {
-      React: '#61DAFB',
-      'Node.js': '#3FA13F',
-      'Socket.io': '#9CA3AF',
-      'Firebase Auth': '#FFCA28',
-      S3: '#FF9900',
-      PostgreSQL: '#5B91C9',
-      Redis: '#F0584B',
-      'Pub/Sub': '#5C9DFF',
-      Go: '#22C7E8',
-      'Cloud Scheduler': '#5C9DFF',
-    },
-    status: {
-      live: '#5FC98C',
-      draft: '#6E6960',
-      down: '#E5806F',
-      unstable: '#E89456',
-    },
-    tagColorMode: 'original',
-    tagColors: [],
-  },
+  bottomBar: cleanDarkBar,
   connectionAnimation: CLEAN_ANIM,
   renderStyle: {
     fontFamily: 'Inter',

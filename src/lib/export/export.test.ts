@@ -309,6 +309,15 @@ describe('renderExportSvg', () => {
     }
   }
 
+  it('uses the rows and dimensions that determined the label position on the canvas', () => {
+    const diagram = scene()
+    diagram.connectionGeoms[0].labelLayout = { lines: ['Reads,', 'writes'], width: 65, height: 32 }
+    const svg = renderExportSvg(diagram, { measure: t => t.length * 3 })
+    expect(svg).toContain('width="65" height="32"')
+    expect(svg).toContain('>Reads,</text>')
+    expect(svg).toContain('>writes</text>')
+  })
+
   it('draws themed nodes, curves, arrowheads and labels', () => {
     const svg = renderExportSvg(scene(), { measure: (t, size) => t.length * size * 0.55 })
     expect(svg).toContain('<svg xmlns="http://www.w3.org/2000/svg"')

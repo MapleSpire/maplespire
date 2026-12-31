@@ -26,6 +26,7 @@
  * SDK contract — keep it dependency-free (no three, no engine imports).
  */
 
+import type { ConnectionMotion } from '../themes/connectionMotion'
 import { isSafeColor } from '../plugins/color'
 import type { ThemeAssetDecl } from './assetLimits'
 
@@ -198,6 +199,9 @@ export interface FloorSpec3D {
  * outputs are already sanitized when they cross this boundary.
  */
 export interface Theme3dSource {
+  connectionMotion?: ConnectionMotion
+  /** A connection profile alone leaves surfaces entirely derived from the skin. */
+  motionOnly?: boolean
   environment: Environment3D | null
   /** Pixel-snap step from the theme meta (eightbit): chunky extrusion + snapped
    * placement + sharp corners — the free-inheritance layer, no 3D code needed. */

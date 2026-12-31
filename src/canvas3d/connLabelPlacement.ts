@@ -435,6 +435,8 @@ export interface ScreenLabel {
   /** Hovered or selected: shown whole where it sits, whatever it covers (the
    * way a hidden or abbreviated label stays discoverable). */
   forced?: boolean
+  /** A protocol can move to a clear spot but always keeps its full text. */
+  protocol?: boolean
   spots: number
   hullFor: (shown: string, spot: number) => readonly ScreenPt[]
 }
@@ -511,7 +513,7 @@ export function resolveScreenLabels(
   const out = new Map<string, ScreenLabelShow>()
   for (const { l } of rank) {
     let spot = 0
-    const show: LabelShow = l.forced
+    let show: LabelShow = l.forced
       ? { state: 'full', text: l.text }
       : fitLabel(
           l.text,
@@ -525,8 +527,9 @@ export function resolveScreenLabels(
             }
             return false
           },
-          minChars,
+          l.protocol ? Infinity : minChars,
         )
+    if (show.text === null && l.protocol) show = { state: 'full', text: l.text }
     if (show.text === null) spot = 0
     out.set(l.id, { ...show, spot })
     if (show.text !== null) {
@@ -550,13 +553,13 @@ export function hoverLabel(
   gap: number,
 ): Map<string, ScreenLabelShow> {
   const hovered = id === null ? undefined : labels.find((l) => l.id === id)
-  if (!hovered) return shows
+  if (!hovered || shows.get(hovered.id)?.state === 'full') return shows
   const out = new Map(shows)
   out.set(hovered.id, { state: 'full', text: hovered.text, spot: 0 })
   const hull = hovered.hullFor(hovered.text, 0)
   for (const l of labels) {
     const show = shows.get(l.id)
-    if (l === hovered || l.forced || !show || show.text === null) continue
+    if (l === hovered || l.forced || l.protocol || !show || show.text === null) continue
     if (convexOverlap(l.hullFor(show.text, show.spot), hull, gap)) out.set(l.id, { state: 'hidden', text: null, spot: 0 })
   }
   return out

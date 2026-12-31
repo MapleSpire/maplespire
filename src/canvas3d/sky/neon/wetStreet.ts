@@ -87,7 +87,7 @@ export const wetSurface = /* glsl */`
 uniform sampler2D tReflection, tAsphalt;
 uniform vec3 uWet; // viewport texel, amount
 
-vec3 wetSurface(vec3 paint, float facing, float gloss) {
+vec3 wetSurface(vec3 paint, float facing, float gloss, float day) {
   vec2 p = vPlace.xz;
   vec4 film = texture2D(tAsphalt, p * .145);
   float puddle = smoothstep(.24, .76, film.g + .25 * (film.a - .5));
@@ -113,7 +113,8 @@ vec3 wetSurface(vec3 paint, float facing, float gloss) {
     + (texture2D(tReflection, uv + 2.6 * lobe).rgb + texture2D(tReflection, uv - 2.6 * lobe).rgb) * .12;
   float fresnel = .32 + .68 * (1. - clamp(facing, 0., 1.));
   float strength = (.32 + .62 * puddle) * fresnel * (.95 + grit.y * .6);
-  vec3 sky = vec3(.009, .042, .088) * (.22 + .37 * film.b + ring);
+  vec3 sky = mix(vec3(.009, .042, .088), vec3(.08, .26, .34), day) * (.22 + .37 * film.b + ring);
+  strength *= 1. + .64 * day * puddle;
   return .53 * paint + (image * gloss + sky) * strength + vec3(.03, .11, .18) * ring;
 }
 `;

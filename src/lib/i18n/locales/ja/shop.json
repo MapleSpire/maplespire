@@ -7,6 +7,7 @@
       "update": "アップデート",
       "reportTitle": "このテーマを報告する",
       "byAuthor": "{{author}}による",
+      "publisher": "公開者 #{{publisher}}",
       "theCommunity": "コミュニティによる",
       "removeTitle": "このテーマを削除する"
     },
@@ -22,7 +23,7 @@
       "loadingGallery": "ギャラリーの読み込み中…",
       "serverOffline": "ギャラリーサーバーがオフラインです。",
       "startItWith": "開始します…",
-      "noThemesYet": "まだテーマは公開されていません。「サンプルを公開する」を試してください。",
+      "noThemesYet": "まだテーマは公開されていません。",
       "install": "インストール",
       "installWithPrice": "インストール · {{price}}",
       "needsNewerApp": "より新しいアプリが必要です",

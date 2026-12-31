@@ -26,6 +26,7 @@ import {
   type GalleryTheme,
 } from '../../lib/themeGallery'
 import { useGalleryInstall } from './useThemeGallery'
+import { useAuthStore } from '../../stores/authStore'
 import { useSkinStore } from '../../stores/skinStore'
 import { CommunityCard } from './CommunityCard'
 import { ThemeEditor } from './ThemeEditor'
@@ -40,6 +41,8 @@ interface CommunityGalleryProps {
  *  The list is owned by ShopModal (shared with the installed-themes section). */
 export function CommunityGallery({ themes, status, reload }: CommunityGalleryProps) {
   const { t, i18n } = useTranslation()
+  const canReport = useAuthStore((s) => s.config?.stage === 'on' && !!s.user && !s.impersonation)
+  const canPublish = useAuthStore((s) => s.user?.isPlatformAdmin) && canReport
   const currency = useSkinStore((s) => s.currency)
   const installedSkinIds = useSkinStore((s) => s.installedSkinIds)
   const ownedSkinIds = useSkinStore((s) => s.ownedSkinIds)
@@ -76,7 +79,7 @@ export function CommunityGallery({ themes, status, reload }: CommunityGalleryPro
   const handleReport = async (theme: GalleryTheme) => {
     if (!(await confirmAction({ message: t('shop.communityGallery.confirmReport', { name: theme.name }) }))) return
     try {
-      await reportGalleryTheme(theme.id)
+      await reportGalleryTheme(theme)
       setNotice(t('shop.communityGallery.reportedNotice', { name: theme.name }))
       reload()
     } catch (e) {
@@ -91,23 +94,25 @@ export function CommunityGallery({ themes, status, reload }: CommunityGalleryPro
           <Globe className="w-4 h-4 text-info-text" />
           <h3 className="text-[11px] font-semibold text-fg-subtle uppercase tracking-wide">{t('shop.communityGallery.title')}</h3>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handlePublishSample}
-            disabled={publishing}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-medium border border-line text-fg-secondary hover:text-fg hover:bg-surface-hover transition-colors disabled:opacity-50"
-          >
-            {publishing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
-            {t('shop.communityGallery.publishSample')}
-          </button>
-          <button
-            onClick={() => setEditorOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-accent text-accent-text hover:bg-accent-hover transition-colors"
-          >
-            <Plus className="w-3 h-3" />
-            {t('shop.communityGallery.createTheme')}
-          </button>
-        </div>
+        {canPublish && (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handlePublishSample}
+              disabled={publishing}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-medium border border-line text-fg-secondary hover:text-fg hover:bg-surface-hover transition-colors disabled:opacity-50"
+            >
+              {publishing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
+              {t('shop.communityGallery.publishSample')}
+            </button>
+            <button
+              onClick={() => setEditorOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-accent text-accent-text hover:bg-accent-hover transition-colors"
+            >
+              <Plus className="w-3 h-3" />
+              {t('shop.communityGallery.createTheme')}
+            </button>
+          </div>
+        )}
       </div>
 
       {notice && <p className="text-[11px] text-info-text mb-3">{notice}</p>}
@@ -154,13 +159,14 @@ export function CommunityGallery({ themes, status, reload }: CommunityGalleryPro
             return (
               <CommunityCard
                 key={theme.id}
+                gallery={theme}
                 plugin={galleryThemeToPlugin(theme)}
                 baseBg={theme.baseConfig.canvas?.bg ?? '#0b1220'}
                 author={theme.author}
                 primaryLabel={label}
                 primaryDisabled={disabled}
                 onPrimary={() => void install(theme, offer)}
-                onReport={() => handleReport(theme)}
+                onReport={canReport ? () => handleReport(theme) : undefined}
               />
             )
           })}
@@ -168,7 +174,7 @@ export function CommunityGallery({ themes, status, reload }: CommunityGalleryPro
       )}
 
       <AnimatePresence>
-        {editorOpen && (
+        {canPublish && editorOpen && (
           <ThemeEditor onClose={() => setEditorOpen(false)} onPublished={reload} />
         )}
       </AnimatePresence>

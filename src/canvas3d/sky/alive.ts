@@ -14,7 +14,7 @@
 
 import * as THREE from 'three'
 import { streetUniforms, wetSurface } from './neon/wetStreet'
-import { finish, finishNames, lamps, palettes, type DistrictLook, type Finish } from './paints'
+import { finish, finishNames, lamps, skyPalette, type DistrictLook, type Finish } from './paints'
 
 /**
  * The one material of the district. Every window, roof and tree remembers
@@ -196,7 +196,7 @@ export function createAlive(street = streetUniforms()) {
         outgoingLight += uRimLight.rgb * aliveEdge * uRimLight.w;
         float wetness = uWet.z * mix(uNeon.x, uNeon.y, aliveSwept);
         if (vGloss > 0. && wetness > .001) {
-          vec3 reflected = wetSurface(outgoingLight, dot(normal, normalize(vViewPosition)), vGloss);
+          vec3 reflected = wetSurface(outgoingLight, dot(normal, normalize(vViewPosition)), vGloss, 1. - aliveNight);
           outgoingLight = mix(outgoingLight, reflected, wetness);
         }
         float aliveRing = exp(-abs(length(vPlace.xz) - uPulse.x) / (0.16 + uPulse.x * 0.02)) * uPulse.z;
@@ -213,9 +213,10 @@ export function createAlive(street = streetUniforms()) {
   depth.onBeforeCompile = attach
   depth.customProgramCacheKey = () => 'sky-district-depth'
 
-  function wear({ from, to, lettering }: DistrictLook, own: Partial<Record<Finish, string>> = {}) {
-    const before = palettes[from].finishes, after = palettes[to].finishes
-    const roofs = palettes[lettering].finishes
+  function wear(look: DistrictLook, own: Partial<Record<Finish, string>> = {}) {
+    const before = skyPalette(look.from, look.fromDark).finishes
+    const after = skyPalette(look.to, look.toDark).finishes
+    const roofs = skyPalette(look.lettering, look.dark).finishes
     finishNames.forEach((name, i) => {
       // The editor rebuilds labels immediately, even if another wave is
       // queued. Keep their backing and ink together on both sides of it.

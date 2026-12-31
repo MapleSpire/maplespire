@@ -15,16 +15,17 @@
 import type { C4Type } from '../types'
 import type { SkinConfig } from '../skins/types'
 import type { ThemePlugin, ObjectArgs, GroupArgs } from '../plugins/sdk/contract'
+import type { ConnectionMotion } from './connectionMotion'
 import type { Theme } from './types'
 import { box, paint, shadow, type Ctx } from './ink'
 
 export type Glyph = 'web' | 'mobile' | 'api' | 'sql' | 'worker' | 'actor' | 'system' | 'component'
-export type Picture = Exclude<Glyph, 'actor' | 'system' | 'component'>
 export type Face = { text: string; sub: string; accent: string }
-export type Plate = (c: Ctx, glyph: Glyph, w: number, h: number, dark: boolean, fast: boolean, name?: string, wrapped?: boolean) => void
+// Only the icon painter receives the inferred role. Cards and wires use the model type.
+export type Plate = (c: Ctx, type: C4Type, w: number, h: number, dark: boolean, fast: boolean, hub?: boolean) => void
 export type GlyphPainter = (
   c: Ctx,
-  glyph: Picture,
+  glyph: Glyph,
   x: number,
   y: number,
   size: number,
@@ -57,14 +58,19 @@ export interface Illustration {
   header?: (width: number, height: number) => CardHeader | undefined
   /** Centre of the diagram action, inset from a decorated card's top-right corner. */
   expandInset?: { right: number; top: number }
+  /** Cylinder depth and action row in the same local coordinates as the plate. */
+  storeGeometry?: (w: number, h: number) => { cap: number; indicatorY: number }
+  motion: (palette: Palette, dark: boolean) => Omit<ConnectionMotion, 'signal'>
   light: Palette
   dark: Palette
+  leaf?: (c: Ctx, x: number, y: number, angle: number, size: number, color: string, ink: string) => void
   scene: (c: Ctx, w: number, h: number, dark: boolean, miniature: boolean, grid?: boolean) => void
   title: string
   titleSize: number
   groupSize: number
   radius: number
-  face?: (glyph: Glyph, dark: boolean) => Face
+  accentHub?: boolean
+  face?: (type: C4Type, dark: boolean) => Face
   plate?: Plate
   plateIcon?: (w: number, h: number) => NonNullable<ObjectArgs['plateIcon']>
   texture?: (c: Ctx, w: number, h: number, color: string) => void
@@ -72,7 +78,7 @@ export interface Illustration {
   /** Fit flourishes extending beyond the glyph into a square thumbnail. */
   iconScale?: Partial<Record<Glyph, number>>
   group?: (c: Ctx, args: GroupArgs, dark: boolean, palette: Palette) => void
-  connectionInk?: (glyph: Glyph, dark: boolean) => string
+  connectionInk?: (type: C4Type, dark: boolean) => string
   labelRadius?: number
   doubleLine?: boolean
   pixel?: boolean
@@ -84,8 +90,14 @@ export function isCardIllustration(art: Illustration): art is CardIllustration {
   return !!(art.plate && art.group && art.face)
 }
 
-// A hint for the fallback glyph only. The model type, assigned artwork, names,
-// badges, anchors and edit targets always come from the editor.
+/** Detached symbols in the icon catalogue and theme previews have no model object. */
+export function typeForGlyph(glyph: Glyph): C4Type {
+  if (glyph === 'sql') return 'store'
+  if (glyph === 'actor' || glyph === 'system' || glyph === 'component') return glyph
+  return 'app'
+}
+
+// A name hint for the fallback glyph only.
 export function glyphFor({ type, name }: { type: C4Type; name: string }): Glyph {
   if (type === 'store') return 'sql'
   if (type !== 'app') return type
@@ -133,11 +145,7 @@ export function drawSymbol(
 ) {
   c.save()
   c.lineCap = c.lineJoin = 'round'
-  if (glyph === 'actor' || glyph === 'system' || glyph === 'component') {
-    symbol(c, glyph, x, y, size, ink, !!art.connectionInk && dark)
-  } else {
-    art.icon(c, glyph, x, y, size, dark, ink)
-  }
+  art.icon(c, glyph, x, y, size, dark, ink)
   c.restore()
 }
 
@@ -187,43 +195,45 @@ function canvasSkin(skin: SkinConfig, art: Illustration): SkinConfig {
 function drawPlate(c: Ctx, args: ObjectArgs, art: CardIllustration, dark: boolean) {
   const { x, y, w, h } = args.geom
   const { selected, hovered, connectedToHover, external } = args.state
-  const glyph = glyphFor(args)
-  const color = art.face?.(glyph, dark).accent ?? (dark ? art.dark : art.light).accent
+  const { type } = args
+  const hub = args.ctx.illustrationHub === args.id
+  const color = art.face(type, dark).accent
   c.save()
   c.translate(x, y)
   c.lineJoin = c.lineCap = 'round'
   c.setLineDash([])
   c.shadowColor = 'transparent'
   if (hovered && !selected) {
-    const ink = art.connectionInk?.(glyph, dark) ?? (dark ? art.dark : art.light).accent
+    const ink = art.connectionInk?.(type, dark) ?? (dark ? art.dark : art.light).accent
     const radius = { studio: 28, maplespire: 19, cyberpunk: 4, c4: 10, graffiti: 14, eightbit: 2 }[art.kind]
     box(c, -9, -9, w + 18, h + 21, radius, ink + '33', ink, 2)
   } else if (selected || connectedToHover) {
+    const rimColor = art.connectionInk?.(type, dark) ?? color
     const rim = selected ? 6 : 3
     if (art.connectionInk && selected) {
-      c.shadowColor = color
+      c.shadowColor = rimColor
       c.shadowBlur = 9 * (args.ctx.anim.glowPulse ?? 1)
     }
-    box(c, -rim, -rim, w + rim * 2, h + rim * 2 + 3, art.radius + rim, color + '30', color, selected ? 2.5 : 1.6)
+    box(c, -rim, -rim, w + rim * 2, h + rim * 2 + 3, art.radius + rim, rimColor + '30', rimColor, selected ? 2.5 : 1.6)
     c.shadowColor = 'transparent'
   }
-  art.plate(c, glyph, w, h, dark, args.ctx.fastMode, args.name, !!args.textBox)
+  art.plate(c, type, w, h, dark, args.ctx.fastMode, hub)
   // A relief icon and its plate share a single shadow/compositing pass.
   if (args.plateIcon) {
     const { x, y, size } = args.plateIcon
-    drawSymbol(c, art, glyph, x, y, size, dark, color)
+    drawSymbol(c, art, glyphFor(args), x, y, size, dark, color)
   }
   if (external || args.type === 'component') {
     c.setLineDash([5, 4])
     box(c, 4, 4, w - 8, h - 8, Math.max(0, art.radius - 4), null, color, 1.5)
   }
   c.restore()
-  if (art.texture && args.textBox && !args.ctx.fastMode) {
+  if (art.texture && !args.ctx.fastMode) {
     const t = args.textBox
     c.save()
     c.beginPath()
     c.rect(x + 7, y + 7, w - 14, h - 14)
-    c.rect(t.x - 2, t.y - 3, t.w + 4, t.h + 6)
+    if (t) c.rect(t.x - 2, t.y - 3, t.w + 4, t.h + 6)
     c.clip('evenodd')
     c.translate(x, y)
     art.texture(c, w, h, color)
@@ -233,6 +243,13 @@ function drawPlate(c: Ctx, args: ObjectArgs, art: CardIllustration, dark: boolea
 
 // Every hook runs through the official theme bridge. No author-supplied
 // community code or artwork gets a main-thread canvas context here.
+export function illustrationMotion(art: Illustration) {
+  return {
+    light: { signal: art.light.signal, ...art.motion(art.light, false) },
+    dark: { signal: art.dark.signal, ...art.motion(art.dark, true) },
+  }
+}
+
 export function illustratedTheme(light: SkinConfig, dark: SkinConfig, art: CardIllustration): Theme
 export function illustratedTheme(light: SkinConfig, dark: SkinConfig, art: Illustration, base: ThemePlugin): Theme
 export function illustratedTheme(light: SkinConfig, dark: SkinConfig, art: Illustration, base?: ThemePlugin): Theme {
@@ -242,6 +259,7 @@ export function illustratedTheme(light: SkinConfig, dark: SkinConfig, art: Illus
   if (base) return { light, dark, plugin: base, canvas2d }
   if (!isCardIllustration(art)) throw new Error(`Incomplete artwork for ${light.id}`)
   const plugin: ThemePlugin = {
+    connectionMotion: illustrationMotion(art),
     meta: {
       id: light.id,
       name: light.name,

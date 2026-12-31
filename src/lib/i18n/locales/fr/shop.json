@@ -7,6 +7,7 @@
       "update": "Mettre à jour",
       "reportTitle": "Signaler ce thème",
       "byAuthor": "par {{author}}",
+      "publisher": "Publié par #{{publisher}}",
       "theCommunity": "la communauté",
       "removeTitle": "Retirer ce thème"
     },
@@ -22,7 +23,7 @@
       "loadingGallery": "Chargement de la galerie…",
       "serverOffline": "Le serveur de la galerie est hors ligne.",
       "startItWith": "Démarrez-le avec",
-      "noThemesYet": "Aucun thème publié pour l'instant — essayez « Publier l'exemple ».",
+      "noThemesYet": "Aucun thème publié pour l’instant.",
       "install": "Installer",
       "installWithPrice": "Installer · {{price}}",
       "needsNewerApp": "Nécessite une version plus récente",

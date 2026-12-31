@@ -7,6 +7,7 @@
       "update": "Actualizar",
       "reportTitle": "Reportar este tema",
       "byAuthor": "por {{author}}",
+      "publisher": "Publicado por #{{publisher}}",
       "theCommunity": "la comunidad",
       "removeTitle": "Eliminar este tema"
     },
@@ -22,7 +23,7 @@
       "loadingGallery": "Cargando galería…",
       "serverOffline": "El servidor de la galería está sin conexión.",
       "startItWith": "Iniciar con",
-      "noThemesYet": "Aún no se han publicado temas; intente «Publicar muestra».",
+      "noThemesYet": "Aún no se han publicado temas.",
       "install": "Instalar",
       "installWithPrice": "Instalar · {{price}}",
       "needsNewerApp": "Se necesita una aplicación más reciente",

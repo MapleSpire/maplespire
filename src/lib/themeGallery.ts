@@ -33,6 +33,8 @@ import { API_BASE } from './api/base'
 const API_BASE_URL = API_BASE
 
 export interface GalleryTheme extends PublishInput {
+  revision: number
+  publisher: string
   sdkVersion: string
   /** List rows omit the manifest. Get it on install, before charging. */
   hasAssets?: boolean
@@ -50,11 +52,15 @@ export interface PublishInput extends PublishedMetadata {
   price: number
 }
 
+function isPublished(theme: GalleryTheme): boolean {
+  return Number.isSafeInteger(theme?.revision) && theme.revision > 0 && /^[a-f0-9]{12}$/.test(theme.publisher)
+}
+
 export async function fetchGalleryThemes(): Promise<GalleryTheme[]> {
-  const res = await apiFetch(`${API_BASE_URL}/api/themes`)
+  const res = await apiFetch(`${API_BASE_URL}/api/themes`, { cache: 'no-store' })
   if (!res.ok) throw new Error(`Gallery unavailable (${res.status})`)
   const data = (await res.json()) as { themes?: GalleryTheme[] }
-  return data.themes ?? []
+  return (data.themes ?? []).filter(isPublished)
 }
 
 export async function publishGalleryTheme(input: PublishInput): Promise<GalleryTheme> {
@@ -100,33 +106,49 @@ export function galleryPrice(theme: GalleryTheme, installed: string[], owned: st
   return installed.includes(theme.id) || owned.includes(theme.id) ? 0 : theme.price
 }
 
-/** Install (or update) a gallery theme here and count the install. See
- * `installCommunityTheme` for `kept` and for when it rejects. */
-export async function installGalleryTheme(theme: GalleryTheme): Promise<{ kept: boolean }> {
+/** Check visibility and the exact published revision again on explicit
+ * preview or install, including themes that do not ship a manifest. */
+export async function loadGalleryRevision(theme: GalleryTheme): Promise<GalleryTheme> {
   const issue = galleryThemeProblem(theme)
   if (issue) throw new Error(issue)
-  if (theme.hasAssets && !theme.assets) {
-    const current = getTheme(theme.id)
-    const response = await apiFetch(`${API_BASE_URL}/api/themes/${encodeURIComponent(theme.id)}`)
-    if (!response.ok) throw new Error(`Theme unavailable (${response.status})`)
-    const { theme: detail } = await response.json() as { theme: GalleryTheme }
-    if (!detail?.assets || detail.id !== theme.id || detail.version !== theme.version || detail.updatedAt !== theme.updatedAt ||
-        detail.price !== theme.price || detail.sdkVersion !== theme.sdkVersion || detail.code !== theme.code ||
-        current !== getTheme(theme.id)) throw new Error('Theme changed while loading its assets')
-    theme = { ...theme, assets: detail.assets }
-    const problem = galleryThemeProblem(theme)
-    if (problem) throw new Error(problem)
+  if (!isPublished(theme)) throw new Error('Unverified theme revision')
+  const response = await apiFetch(`${API_BASE_URL}/api/themes/${encodeURIComponent(theme.id)}`, { cache: 'no-store' })
+  if (!response.ok) throw new Error(`Theme unavailable (${response.status})`)
+  const { theme: detail } = await response.json() as { theme: GalleryTheme }
+  if (!detail || detail.id !== theme.id || detail.revision !== theme.revision || detail.publisher !== theme.publisher ||
+      detail.version !== theme.version || detail.updatedAt !== theme.updatedAt || detail.price !== theme.price ||
+      detail.sdkVersion !== theme.sdkVersion || detail.code !== theme.code || (theme.hasAssets && !detail.assets)) {
+    throw new Error('Theme changed while loading')
   }
+  const problem = galleryThemeProblem(detail)
+  if (problem) throw new Error(problem)
+  return detail
+}
+
+function recordActivity(theme: GalleryTheme, kind: 'report' | 'install') {
+  return apiFetch(`${API_BASE_URL}/api/themes/${encodeURIComponent(theme.id)}/${kind}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision: theme.revision }),
+  })
+}
+
+/** Install (or update) a gallery theme here and count the install. See
+ * `installCommunityTheme` for `kept` and for when it rejects. */
+export async function installGalleryTheme(listing: GalleryTheme): Promise<{ kept: boolean }> {
+  const current = getTheme(listing.id)
+  const theme = await loadGalleryRevision(listing)
+  if (current !== getTheme(theme.id)) throw new Error('Local theme changed while loading')
   const store = useSkinStore.getState()
   const price = galleryPrice(theme, store.installedSkinIds, store.ownedSkinIds)
   if (price > 0 && !store.spendCurrency(price)) throw new Error('Insufficient balance')
   const result = await installCommunityTheme(galleryThemeToPlugin(theme), theme.baseConfig)
-  void apiFetch(`${API_BASE_URL}/api/themes/${encodeURIComponent(theme.id)}/install`, { method: 'POST' }).catch(() => {})
+  void recordActivity(theme, 'install').catch(() => {})
   return result
 }
 
 /** Report a theme for moderation (auto-hidden server-side past a threshold). */
-export async function reportGalleryTheme(id: string): Promise<void> {
-  const res = await apiFetch(`${API_BASE_URL}/api/themes/${encodeURIComponent(id)}/report`, { method: 'POST' })
+export async function reportGalleryTheme(theme: GalleryTheme): Promise<void> {
+  const res = await recordActivity(theme, 'report')
   if (!res.ok) throw new Error(`Report failed (${res.status})`)
 }

@@ -96,12 +96,15 @@ uniform vec4 uView;
 attribute vec4 aOrigin, aSize;
 varying vec3 vPlace, vPanel;
 varying vec4 vDetail;
+varying float vDay;
 void main() {
   vec2 centre = aOrigin.xz;
   // The skyline falls away on the near side, no matter where the user turns.
   float along = dot(centre, uView.xy);
   float sink = 14. * (1. - smoothstep(-12., 4., along));
-  float power = manner(swept(length(centre))).z;
+  vec4 style = manner(swept(length(centre)));
+  float power = style.z;
+  vDay = 1. - style.x;
   vec3 p = aOrigin.xyz + (position + vec3(0., .5, 0.)) * aSize.xyz;
   p.y -= sink + (1. - power) * 24.;
   float width = abs(normal.x) > .5 ? aSize.z : aSize.x;
@@ -116,6 +119,7 @@ const fragmentShader = /* glsl */`
 uniform vec4 uLights;
 varying vec3 vPlace, vPanel;
 varying vec4 vDetail;
+varying float vDay;
 float hash(vec2 p) {
   vec3 q = fract(p.xyx * vec3(.1031, .103, .0973));
   q += dot(q, q.yzx + 33.33);
@@ -127,6 +131,15 @@ void main() {
   vec3 blue = vec3(.002, .63, .86), gold = vec3(1., .71, .006), red = vec3(1., .012, .038);
   vec3 lamp = seed < .57 ? blue : seed < .9 ? gold : red;
   vec3 c = vec3(.003, .011, .021) * (.42 + seed + .6 * vPanel.z);
+  // White cladding on the sunward faces, cool glass in the shade. The
+  // parapets catch more of the sky than the lower floors of a tower.
+  float face = fract(vDetail.z * 3.7);
+  float height = smoothstep(-8., 4., vPlace.y);
+  vec3 glass = mix(vec3(.015, .092, .22), vec3(.32, .75, .91), .08 + .52 * face + .36 * height);
+  glass = mix(glass, vec3(1., .84, .69), .72 * smoothstep(.65, .93, face) * height);
+  glass *= .36 + .64 * smoothstep(.03, .78, seed);
+  if (vPanel.z > .5) glass = vec3(.95, .95, .92);
+  c = mix(c, glass, vDay);
   // Floors recede into continuous lines below a pixel, then into glass.
   vec2 at = vPanel.xy * vec2(5., 5.7);
   vec2 aa = fwidth(at);
@@ -137,6 +150,7 @@ void main() {
     vec2 panes = 1. - smoothstep(vec2(.31, .11), vec2(.4, .25), abs(fract(at) - .5));
     panes = mix(panes, vec2(.7, .36), smoothstep(.42, 1.3, aa));
     float lit = smoothstep(.75, .94, light) * (1. - smoothstep(.46, 1.6, aa.y));
+    c *= 1. - vDay * panes.x * panes.y * (.2 + .48 * light);
     c += mix(blue, gold, step(.77, seed)) * lit * panes.x * panes.y * (.12 + .48 * light);
     // Vertical neon, moving elevator lamps and backlit diagonal signage.
     float edge = abs(vDetail.x - .11);
@@ -149,7 +163,7 @@ void main() {
       float bars = step(.72, fract(vDetail.x * 8.)) * step(.5, fract(vPanel.y * .64));
       float mark = seed < .66 ? arrows : seed < .87 ? bars : bar;
       float scan = smoothstep(.84, 1., fract(vPanel.y * .32 + time * .31));
-      c = lamp * (.012 + .44 * mark + .12 * scan);
+      c = lamp * (.012 + .44 * mark + .12 * scan) + glass * .42 * vDay;
     }
     if (vPanel.y < .09 && seed < .58) c += lamp * .63;
   }
@@ -157,6 +171,7 @@ void main() {
   float r = length(vPlace.xz);
   float mist = smoothstep(9., 79., r);
   vec3 smog = mix(vec3(.008, .042, .064), vec3(.044, .26, .31), mist);
+  smog = mix(smog, mix(vec3(.31, .65, .81), vec3(.89, .86, .87), mist), vDay);
   c = mix(c, smog, .08 + .88 * mist) + vec3(.001, .005, .012) * smoothstep(-3., 4., vPlace.y);
   gl_FragColor = vec4(c, 1.);
 }

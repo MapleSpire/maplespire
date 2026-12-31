@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { canvasVariant } from '../../themes/registry'
-import { drawBackdrop, drawSymbol, isCardIllustration, type CardIllustration } from '../../themes/illustration'
+import { drawBackdrop, drawSymbol, isCardIllustration, typeForGlyph, type CardIllustration } from '../../themes/illustration'
 import type { SkinConfig } from '../../skins/types'
 import { buildImperfectPath, drawScratchOverlay } from '../../canvas/engine/grungeEffects'
 import { storeCapRy, buildCylinderPath, strokeStoreLid, drawPixelArtCylinder, lightenHex } from '../../canvas/engine/objectBox'
@@ -184,11 +184,13 @@ function illustratedCards(ctx: CanvasRenderingContext2D, art: CardIllustration, 
   for (const [i, glyph] of (['web', 'api', 'sql'] as const).entries()) {
     ctx.save()
     ctx.translate((i - 1) * 233 - 78, -61)
-    art.plate(ctx, glyph, 156, 122, dark, false)
+    const type = typeForGlyph(glyph)
+    const face = art.face(type, dark)
+    art.plate(ctx, type, 156, 122, dark, false)
     const header = art.header?.(156, 122)
     const iconCenter = header ? header.pad + header.side / 2 : 0
-    drawSymbol(ctx, art, glyph, header ? iconCenter : 78, header ? iconCenter : 44, header ? header.side * 0.7 : 58, dark, art.face(glyph, dark).accent)
-    ctx.fillStyle = art.face(glyph, dark).text
+    drawSymbol(ctx, art, glyph, header ? iconCenter : 78, header ? iconCenter : 44, header ? header.side * 0.7 : 58, dark, face.accent)
+    ctx.fillStyle = face.text
     ctx.font = (art.pixel ? '400 ' : '700 ') + '32px ' + art.title
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
@@ -196,7 +198,7 @@ function illustratedCards(ctx: CanvasRenderingContext2D, art: CardIllustration, 
       ctx.textAlign = 'left'
       ctx.font = '700 25px ' + art.title
       ctx.fillText(['Web', 'API', 'DB'][i], header.pad, header.titleTop + 13)
-      ctx.fillStyle = art.face(glyph, dark).sub
+      ctx.fillStyle = face.sub
       ctx.fillRect(header.pad + header.side + 11, iconCenter - 2, 57, 5)
       ctx.fillRect(header.pad, header.descriptionTop + 2, 88, 4)
     } else {

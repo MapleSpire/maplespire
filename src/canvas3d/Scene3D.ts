@@ -35,14 +35,14 @@ import type { Text } from 'troika-three-text'
 import type { C4Object, Connection, ConnectionHighlightStyle, Group, Position, Tag } from '../types'
 import { deepEqual } from '../lib/deepEqual'
 import type { SkinConfig } from '../skins/types'
+import { signalPalette, signalPhase } from '../themes/connectionMotion'
+import { buildSceneryMotion } from './sceneryMotion'
 import { resolveConnectionAnimation, type ResolvedConnectionAnimation } from '../skins/connectionAnimation'
 import {
   resolveGroupBottomBarColors,
   resolveObjectBottomBarColors,
-  resolveStatusColor,
+  resolveFacetColor,
   resolveTagColor,
-  resolveTeamColor,
-  resolveTechnologyColor,
   type BottomBarTab,
 } from '../canvas/bottomBarColors'
 import {
@@ -89,6 +89,7 @@ import {
   INK_PACKET,
   INK_SETS,
   inkBeadUniform,
+  type InkPacket,
   inkPacketFade,
   patchInkMaterial,
   type InkDisc,
@@ -175,18 +176,20 @@ import {
   type SmartGuide,
 } from '../lib/layout/alignmentGuides'
 import { makeText, preloadFonts } from './text'
-import { boardCaption, fitTitle, inkWidth, prepareTitleFont, titleTransform, TITLE_SIZE as NAME_SIZE, TITLE_STEP, type TitleSpace } from './boardType'
+import { boardCaption, drumRadius, lidTitle, fitTitle, inkWidth, prepareTitleFont, titleTransform, TITLE_SIZE as NAME_SIZE, TITLE_STEP, type TitleSpace } from './boardType'
 import { BoardTooltip } from './boardTooltip'
+import { connectionProtocol, lineDetail, objectDetail, type DiagramDetail } from '../lib/diagrams/diagramDetails'
 import { SkyWorld } from './sky/world'
 import { SkyBackdrop } from './sky/backdrop'
 import { BOARD_DEPTH } from './sky/district'
 import { createHorizon, fadeToHorizon } from './sky/horizon'
 import type { SkyStage } from './sky/stage'
 import {
-  boardFor, CARD_FLOORS, CARD_HEIGHT, hubOf, PERSON_HEIGHT, SKY_BARS, SKY_VIEW, skyHeadroom, UNIT as SKY_UNIT, type Board as SkyBoard, type SkyNode,
+  boardFor, CARD_FLOORS, CARD_HEIGHT, PERSON_HEIGHT, SKY_BARS, SKY_VIEW, skyHeadroom, UNIT as SKY_UNIT, type Board as SkyBoard, type SkyNode,
 } from './sky/layout'
+import { hubOf } from '../lib/diagramHub'
 import { layOnRoof, lidDetails, ROOF_STAGES, roofLook, roofStage, type RoofLook, type RoofSpot } from './sky/roof'
-import { roofPaint, skyPalette, skyThemeKey } from './sky/paints'
+import { labelPaint, roofPaint, skyPalette, skyThemeKey } from './sky/paints'
 import { CableSignals, type SignalRoute } from './cableSignals'
 import { SkyTag } from './sky/tag'
 import { INTER_CAP_EM, legibleScale, scaleAbout } from './labelLegibility'
@@ -265,6 +268,7 @@ import { disposeCityFacadeTextures } from './decor/cityFacade'
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { disposeThemeAssets, getLoadedAsset, loadThemeAsset } from './assets'
 import { getActiveScene3D, setActiveScene3D } from './activeScene'
+import { placementPreview } from './placementPreview'
 import { groupDragMoves, groupPlatformRect, startGroupDrag, type GroupDragStart } from './groupPlatform'
 import { floorMaterial, shadowMaterial, srgbUniform, unlit, wallMaterial } from './boardMaterials'
 import { boardContentProbe } from './boardContentProbe'
@@ -296,12 +300,12 @@ const DESCRIPTION_SIZE = 11
 const PILL_H = 16
 const PILL_RADIUS = 6
 // standee drum (kit CylStandee)
-const DRUM_R = 46
 const DRUM_H = 64
 /** Connections of the sky world run half-way up the facades, as on the site:
  * 0.64 of its units. Lower where a shape has a single floor. */
 const SKY_PIPE_Y = 0.64 * SKY_UNIT
 const SKY_PIPE_LOW = 0.34 * SKY_UNIT
+const SKY_SHAPE_MARGIN = 0.3 * SKY_UNIT
 /** The rig every skin wears under the sky. Colours and powers come from the
  * hour (sky/moods.ts) on each frame; only the shadow settings stay. */
 const SKY_LIGHTING: Lighting3D = { preset: 'studio' }
@@ -318,7 +322,7 @@ const CONN_LABEL_PLATE_ORDER = 30
 const INK_ORDER_BASE = 1
 const INK_ORDER_SPAN = 20
 const INK_ORDER_OVER = 22
-const PAD_R = 59
+const padRadius = (o: C4Object) => drumRadius(o.size) + 13
 
 /** Kit text-width heuristic (Editor3DApp uses `len * 6.2 + 14` at 10.5px). */
 const approxTextWidth = (text: string, fontSize: number) => text.length * fontSize * 0.59
@@ -354,11 +358,11 @@ function storeTagText(o: C4Object): string {
 /** The floor tag's width (text + 18, kit — drawn even for an empty name,
  * as the base did). */
 function storeTagW(o: C4Object): number {
-  return inkWidth(storeTagText(o), SUB_SIZE) * 1.16 + 18
+  return Math.max(inkWidth(storeTagText(o), SUB_SIZE) * 1.16, inkWidth(objectTypeBadgeLabel(o.type), PILL_SIZE)) + 18
 }
 
 /** The floor tag's height (kit). */
-const STORE_TAG_H = 18
+const STORE_TAG_H = 32
 
 /**
  * The floor tag's board rect (top-left + size), or null without a tag.
@@ -384,12 +388,10 @@ function storeTagRect(o: C4Object, r: Rect, azimuthDeg: number, drumR: number): 
 }
 
 // ── Projected-size LOD (plan §0/§3 — the draw-call/text mitigation at scale) ──
-// A node's readable decorations hide once its on-screen width shrinks past
-// readability, so a fit-all of hundreds of nodes doesn't pay for sub-pixel text
-// and tiles nobody can read. Decorations tag themselves via `userData.lod`; the
-// pickable fill plate, slab and shadow are NEVER tagged (they define the card).
-const LOD_SECONDARY = 1 // subtitle, tech pills, accent bar — first to hide
-const LOD_PRIMARY = 2 // name, type tile, glyph, icon — kept until very small
+// Names and types stay visible. The projected width only controls
+// optional decorations and descriptions, independently of picking.
+const LOD_SECONDARY = 1
+const LOD_PRIMARY = 2
 // (No far-title tier and no badge growth/hiding: view3d quality loop 3 r2
 // swapped every card's face for a big Inter 700 title at wide framings and
 // hid the tech badges under a readable size; the user rejected both on
@@ -415,8 +417,6 @@ const LAMP_AIM_DIST = 40
 const SKY_CABLE_NAME_PX = 64
 /** Where the label pass puts what the camera has behind it: off the view. */
 const BEHIND = { x: -1e6, y: -1e6 }
-/** On-screen width under which a shape no longer shows its name. */
-const LOD_NAME_PX = 42
 /** A sliced label placement pass runs at most about this long per task
  * (runLabelJob) — far under the 50-ms long-task line, so input and frames
  * run between slices. */
@@ -426,7 +426,7 @@ const LABEL_SLICE_MS = 8
  * me-tp4 labelPerf) so its decor is built around the placed plates. */
 const LABEL_INLINE_MS = 60
 const LOD_SECONDARY_PX = 140 // card projected width (css px) below which tier-1 hides
-const LOD_PRIMARY_PX = 84 // …below which tier-2 hides too (a bare colored slab)
+const LOD_PRIMARY_PX = 84 // below this width, omit optional icons on flat cards
 
 // Showcase mode (viewer/embeds): slow presentation auto-orbit — a full
 // turn every 60s — pausing on any interaction and resuming after a beat.
@@ -450,11 +450,14 @@ const GOVERNOR_SLOW_MS = 26
 const GOVERNOR_SLOW_FRAMES = 60
 
 export interface Scene3DCallbacks {
+  onDetail?: (detail: DiagramDetail | null) => void
   onObjectSelect: (id: string | null, multi: boolean) => void
   onGroupSelect: (id: string | null) => void
   onConnectionSelect: (id: string | null) => void
-  onObjectMove: (id: string, position: { x: number; y: number }) => void
-  onGroupMove: (id: string, position: { x: number; y: number }) => void
+  onPlacementsCommit?: (updates: {
+    objects: { id: string; position: Position }[]
+    groups: { id: string; position: Position }[]
+  }) => void
   /** Connection editing (2D-engine parity). The host wires these to the same
    * store actions as the 2D canvas — in 3D view mode the store lands routing
    * fields on the *3d twins, so 2D routing is never touched from here. */
@@ -470,6 +473,7 @@ export interface Scene3DCallbacks {
 }
 
 interface SceneData {
+  detailsOnHover: boolean
   objects: C4Object[]
   connections: Connection[]
   groups: Group[]
@@ -571,7 +575,8 @@ export class Scene3D {
   private smartGuideLayer = new THREE.Group()
   private raycaster = new THREE.Raycaster()
 
-  private data: SceneData = { objects: [], connections: [], groups: [], tags: [] }
+  private data: SceneData = { objects: [], connections: [], groups: [], tags: [], detailsOnHover: false }
+  private detailKey: string | null = null
   /** The object ids of `data.objects`, rebuilt when that array is replaced (groupRect). */
   private objectIdsOf: { objects: SceneData['objects']; ids: Set<string> } | null = null
   private skin: SkinConfig | null = null
@@ -642,6 +647,7 @@ export class Scene3D {
   /** Live focus animations, one per highlighted connection (rebuilt with the
    * connections; empty whenever nothing is selected → idle rAF stays 0). */
   private flowUnits: FlowUnit[] = []
+  private sceneryMotion?: ReturnType<typeof buildSceneryMotion>
 
   private nodeGroups = new Map<string, THREE.Group>()
   private groupPlates = new Map<string, THREE.Group>()
@@ -683,6 +689,7 @@ export class Scene3D {
   private boardBox: { x: number; z: number; w: number; h: number; topY: number; deskY: number } | null = null
   private focusBox: { x: number; z: number; w: number; h: number } | null = null
   private refreshFloor = false
+  private skyLayoutDirty = false
   /** The last `placeDecor` input, archetypes as ids — dev probe only
    * (decorPlacementInput): the quality harness replays the live desk layout
    * through the pure function offline. */
@@ -1113,7 +1120,7 @@ export class Scene3D {
             if (obj.userData.edgeGlow) glowCount++
           })
           return {
-            hasTheme: !!this.theme3d,
+            hasTheme: !!this.theme3d && !this.theme3d.motionOnly,
             glowCount,
             motionCount: this.motionUnits.length,
             fog: !!this.scene.fog,
@@ -1190,6 +1197,7 @@ export class Scene3D {
         setQualityTier: (tier: 'high' | 'medium' | 'low') => this.setQualityTier(tier),
         /** Debug/e2e: the decoration layer's live state (read-only). */
         decorInfo: (): Scene3dDecorInfo => ({
+          refreshPending: this.decorRefreshTimer !== null || this.decorRefreshIdle !== null,
           packId: this.sceneDecor?.packId ?? null,
           density: this.sceneDecor?.density ?? null,
           seed: this.sceneDecor?.seed ?? null,
@@ -1550,7 +1558,7 @@ export class Scene3D {
             from: src ? { x: src.x, y: src.z } : { x: geom.fromEdge.x, y: geom.fromEdge.y },
             to: to ?? { x: geom.toEdge.x, y: geom.toEdge.y },
             mid: pathPoint(geom, 0.5),
-            label: conn.label ? { x: pt.x - tan.y * off, y: pt.y + tan.x * off } : null,
+            label: this.connectionCaption(conn) ? { x: pt.x - tan.y * off, y: pt.y + tan.x * off } : null,
             waypoints: (conn.waypoints ?? []).map((w) => ({ ...w })),
             planeY: this.connLayer.position.y,
           }
@@ -2273,7 +2281,7 @@ export class Scene3D {
       id: o.id, kind, rect: r, baseY,
       height: kind === 'drum' ? DRUM_H : this.cardDepth(o),
       floors: kind === 'block' ? CARD_FLOORS : 1,
-      radius: DRUM_R,
+      radius: drumRadius(o.size),
       outline: kind === 'person' ? personShape(r.w, r.h).getPoints(10).map((p) => ({ x: p.x, z: -p.y })) : undefined,
       external: o.scope === 'external',
       hub: o.id === this.skyHub,
@@ -2281,16 +2289,12 @@ export class Scene3D {
     }
   }
 
-  /** Build the district once the connections are routed: lawns keep off them. */
-  private composeSky(): void {
-    const sky = this.sky
-    if (!sky) return
-    const nodes: SkyNode[] = []
+  /** Areas that lawns must leave clear, shared by full builds and drops. */
+  private skyObstacles() {
     const taken: Rect[] = []
     const grow = ({ x, y, w, h }: Rect, by: number): Rect => ({ x: x - by, y: y - by, w: w + 2 * by, h: h + 2 * by })
     for (const o of this.data.objects) {
-      taken.push(grow(this.objectRect(o), 0.3 * SKY_UNIT))
-      if (this.nodeGroups.has(o.id)) nodes.push(this.skyNode(o, this.nodeGroups.get(o.id)!.userData.baseY ?? 0))
+      taken.push(grow(this.objectRect(o), SKY_SHAPE_MARGIN))
     }
     // a group keeps its border and its name clear; parks may grow inside
     for (const g of this.data.groups) {
@@ -2300,14 +2304,26 @@ export class Scene3D {
         { x: x - k, y, w: 2 * k, h }, { x: x + w - k, y, w: 2 * k, h },
       )
     }
+    return { taken, lines: [...this.connLines.values()] }
+  }
+
+  /** Build the district once the connections are routed. */
+  private composeSky(): void {
+    const sky = this.sky
+    if (!sky) return
+    const nodes: SkyNode[] = []
+    for (const o of this.data.objects) {
+      const unit = this.nodeGroups.get(o.id)
+      if (unit) nodes.push(this.skyNode(o, unit.userData.baseY ?? 0))
+    }
     const tray = this.trayStyle()
     const paints = tray === 'wood' ? { ground: '#b98a5c', rim: '#8a5a36', base: '#684028', grid: '#8a6238' }
       : tray === 'museum' ? { ground: '#e9e5dc', rim: '#d4cec2', base: '#a49d91', grid: '#beb7aa' }
         : tray === 'clay' ? { ground: '#c9774f', rim: '#b2623c', base: '#8f4f31', grid: '#a45f3d' }
           : tray === 'paper-grid' ? { ground: '#f3ede0', rim: '#e2d9c6', base: '#b3a88f', grid: '#8f9da3' } : undefined
     sky.compose({
-      theme: skyThemeKey(this.style.scenery), board: this.skyBoard, nodes, taken, names: this.skyNames(), lines: [...this.connLines.values()],
-      ...this.skyPlanting(), paints,
+      theme: skyThemeKey(this.style.scenery), board: this.skyBoard, nodes, names: this.skyNames(),
+      ...this.skyObstacles(), ...this.skyPlanting(), paints,
     })
     this.applySkyGrid()
   }
@@ -2326,7 +2342,8 @@ export class Scene3D {
    * off their final place, seen from the default view only. */
   private skyReplant = false
   private replantSky(): void {
-    if (!this.sky || !this.skyReplant || this.labelHold || this.rig.dirty || this.rig.isAnimating() || this.pointer.mode !== 'idle') return
+    // A pending drop will plant around both the new routes and the final labels.
+    if (!this.sky || this.skyLayoutDirty || !this.skyReplant || this.labelHold || this.rig.dirty || this.rig.isAnimating() || this.pointer.mode !== 'idle') return
     this.skyReplant = false
     if (this.sky.replant(this.skyNames(), this.skyPlanting())) this.requestRender()
   }
@@ -2360,7 +2377,7 @@ export class Scene3D {
       const view = this.rig.getViewport()
       const editing = this.selectedIds.size > 0 && !this.readonly_
       const at = pointer && !editing ? { x: (2 * pointer.x) / view.width - 1, y: (2 * pointer.y) / view.height - 1 } : { x: 0, y: 0 }
-      leaning = this.rig.lean(at.x, at.y, this.skyBoard.scale, dt, !play)
+      leaning = this.rig.lean(at.x, at.y, sky.boardScale, dt, !play)
     }
     const { moving, casting } = sky.advance({
       insets: this.landscapeInsets,
@@ -2451,7 +2468,7 @@ export class Scene3D {
       return
     }
     this.cableSignals ??= new CableSignals(sky?.signal.power ?? this.signalPower, CableSignals.room(routes.length), !!sky)
-    this.cableSignals.follow(routes, district?.wires.energy ?? (this.resolvedTheme === 'light' ? '#ff7a1a' : '#fff3df'), style)
+    this.cableSignals.follow(routes, district?.wires.energy ?? (this.resolvedTheme === 'light' ? '#ff7a1a' : '#fff3df'), style, this.theme3d?.connectionMotion)
     this.connLayer.add(this.cableSignals.mesh)
     this.stepSignals()
   }
@@ -2459,8 +2476,10 @@ export class Scene3D {
   private stepSignals(): void {
     const signals = this.activeCableSignals
     if (!signals) return
+    signals.mesh.visible = !this.preview
+    if (this.preview) return
     const time = this.signalTime.value
-    const spark = !this.sky && this.highlightStyle === 'traveling-dot'
+    const spark = !this.sky && !this.theme3d?.connectionMotion && this.highlightStyle === 'traveling-dot'
     this.sparkTime.value = spark ? time : -1
     signals.update(spark ? -1 : time, this.sky?.signal.join.value ?? 1)
   }
@@ -2474,7 +2493,7 @@ export class Scene3D {
     if (!this.sky) return
     const target = id !== null && !this.selectedIds.has(id) ? id : null
     this.sky.hover(target)
-    this.showSkyTag(target)
+    this.showSkyTag(this.data.detailsOnHover ? null : target)
     this.requestCameraRender()
   }
 
@@ -2622,6 +2641,7 @@ export class Scene3D {
   }
 
   setReadonly(v: boolean): void {
+    if (v) this.cancelPlacementDrag()
     this.readonly_ = v
   }
 
@@ -2730,23 +2750,45 @@ export class Scene3D {
     return null
   }
 
+  private connectionCaption(connection: Connection) {
+    return this.data.detailsOnHover ? connectionProtocol(connection) : connection.label
+  }
+
+  private publishDetail(hit?: PickTarget): void {
+    if (!this.callbacks.onDetail || !this.data.detailsOnHover) return
+    const object = hit?.kind === 'object'
+    const line = hit?.kind === 'connection' || hit?.kind === 'connLabel'
+    const key = object ? 'node:' + hit.id : line ? 'edge:' + hit.id : null
+    if (key === this.detailKey) return
+    this.detailKey = key
+    const { objects, groups, connections } = this.data
+    const node = object && objects.find(o => o.id === hit.id)
+    const edge = line && connections.find(c => c.id === hit.id)
+    const name = (id: string) => objects.find(o => o.id === id)?.name ?? groups.find(g => g.id === id)?.name ?? ''
+    this.callbacks.onDetail(node ? objectDetail(node) : edge ? lineDetail(edge, name(edge.fromId), name(edge.toId)) : null)
+  }
+
   setData(
     objects: C4Object[],
     connections: Connection[],
     groups: Group[],
     tags: Tag[] = [],
-    extras?: { expandableIds?: string[] },
+    extras?: { expandableIds?: string[]; detailsOnHover?: boolean },
   ): void {
-    const next = { objects, connections, groups, tags }
+    const next = { objects, connections, groups, tags, detailsOnHover: extras?.detailsOnHover === true }
     const expandableIds = new Set(extras?.expandableIds ?? [])
     // A decoration write can be echoed with fresh copies of the same data.
     // Don't turn it into a move (rebuild cables now, rebuild the floor later).
-    // A drag already tells us the geometry changed, so skip that comparison.
-    if (this.buildSignature && this.pointer.mode === 'idle' && !this.batchDepth &&
+    if (this.buildSignature && this.pointer.mode !== 'connEdit' && !this.batchDepth &&
         this.expandableIds.size === expandableIds.size &&
         [...expandableIds].every(id => this.expandableIds.has(id)) && deepEqual(this.data, next)) return
+    const { mode, id } = this.pointer
+    if ((mode === 'dragNode' && !objects.some(o => o.id === id)) ||
+        (mode === 'dragGroup' && !groups.some(g => g.id === id))) this.cancelPlacementDrag()
     this.expandableIds = expandableIds
     this.boardTooltip.hide()
+    this.showSkyTag(null)
+    this.publishDetail()
     this.data = next
     this.refreshTagFocusMembership()
     this.rebuild()
@@ -3005,6 +3047,7 @@ export class Scene3D {
       if (points.length > 0) this.rig.goToPresetFitting(this.preset, this.contentBounds(), points, safe, false)
       else this.rig.goToPresetWithInsets(this.preset, this.contentBounds(), safe, false)
     } else this.rig.goToPreset(this.preset, this.contentBounds(), false)
+    if (!intro && !this.rig.isAnimating()) this.updateNodeLod()
   }
 
   /** The illustrated sky follows the panels even after a manual orbit, when
@@ -3024,7 +3067,7 @@ export class Scene3D {
    * azimuth), or null. */
   private storeTag(o: C4Object, r: Rect): Box | null {
     if (this.sky) return null // the name lies on the lid
-    const tag = this.storeTagLocal.get(o.id) ?? storeTagRect(o, { x: 0, y: 0, w: r.w, h: r.h }, CAMERA_PRESETS[this.preset].rz, DRUM_R)
+    const tag = this.storeTagLocal.get(o.id) ?? storeTagRect(o, { x: 0, y: 0, w: r.w, h: r.h }, CAMERA_PRESETS[this.preset].rz, drumRadius(o.size))
     return tag ? { ...tag, x: tag.x + r.x, y: tag.y + r.y } : null
   }
 
@@ -3046,16 +3089,17 @@ export class Scene3D {
       .filter((c) => c.type !== 'store')
       // the slab and, under the lit profile, its 7-unit plinth rim
       .map((c) => screenShadowOnFloor({ x: c.position.x, y: c.position.y, w: c.size.width, h: c.size.height }, this.cardDepth(c), preset.rx, preset.rz, 8))
-    const drums = this.data.objects.filter(o => o.type === 'store').map(o => ({
-      object: o,
-      shadow: screenShadowOnFloor({
-        x: o.position.x + o.size.width / 2 - DRUM_R,
-        y: o.position.y + o.size.height / 2 - DRUM_R,
-        w: DRUM_R * 2, h: DRUM_R * 2,
-      }, DRUM_H, preset.rx, preset.rz, 3),
-    }))
-    for (const { object: o } of drums) {
-      const local = storeTagRect(o, { x: 0, y: 0, w: o.size.width, h: o.size.height }, preset.rz, DRUM_R)
+    const drums = this.data.objects.filter(o => o.type === 'store').map(o => {
+      const radius = drumRadius(o.size)
+      const shadow = screenShadowOnFloor({
+        x: o.position.x + o.size.width / 2 - radius,
+        y: o.position.y + o.size.height / 2 - radius,
+        w: radius * 2, h: radius * 2,
+      }, DRUM_H, preset.rx, preset.rz, 3)
+      return { object: o, radius, shadow }
+    })
+    for (const { object: o, radius } of drums) {
+      const local = storeTagRect(o, { x: 0, y: 0, w: o.size.width, h: o.size.height }, preset.rz, radius)
       if (!local) continue
       const board = { ...local, x: local.x + o.position.x, y: local.y + o.position.y }
       const obstacles = cards.concat(drums.filter(d => d.object !== o).map(d => d.shadow))
@@ -3085,14 +3129,15 @@ export class Scene3D {
         const cz = r.y + r.h / 2
         const tag = this.storeTag(o, r)
         const lidY = baseY + DRUM_H + (this.selectedIds.has(o.id) ? SELECTED_LIFT * 0.5 : 0)
+        const padR = padRadius(o)
         box(
           o.id,
-          Math.min(cx - PAD_R, tag?.x ?? Infinity),
-          Math.max(cx + PAD_R, tag ? tag.x + tag.w : -Infinity),
+          Math.min(cx - padR, tag?.x ?? Infinity),
+          Math.max(cx + padR, tag ? tag.x + tag.w : -Infinity),
           baseY,
           lidY,
-          Math.min(cz - PAD_R, tag?.y ?? Infinity),
-          Math.max(cz + PAD_R, tag ? tag.y + tag.h : -Infinity),
+          Math.min(cz - padR, tag?.y ?? Infinity),
+          Math.max(cz + padR, tag ? tag.y + tag.h : -Infinity),
         )
       } else {
         const topY = (unit.userData.topY as number | undefined) ?? baseY + CAMERA_PRESETS[this.preset].depth
@@ -3124,10 +3169,11 @@ export class Scene3D {
         const cz = r.y + r.h / 2
         const lidY = baseY + DRUM_H + (this.selectedIds.has(o.id) ? SELECTED_LIFT * 0.5 : 0)
         const pts: { x: number; y: number; z: number }[] = []
+        const radius = drumRadius(o.size)
         for (let i = 0; i < 16; i++) {
           const a = (i / 16) * Math.PI * 2
-          const x = cx + Math.cos(a) * DRUM_R
-          const z = cz + Math.sin(a) * DRUM_R
+          const x = cx + Math.cos(a) * radius
+          const z = cz + Math.sin(a) * radius
           pts.push({ x, y: baseY, z }, { x, y: lidY, z })
         }
         out.push({ id: o.id, kind: 'drum', pts })
@@ -3177,6 +3223,7 @@ export class Scene3D {
       this.enterPending = false
       // a theme picked during the wait may have brought another world
       this.rig.tweenTo(this.framedSky === world ? target : this.enterTargetPose())
+      if (!this.rig.isAnimating()) this.updateNodeLod()
       this.startFloorFade(1)
     })
   }
@@ -3188,7 +3235,7 @@ export class Scene3D {
     const base = this.rig.presetPoseFor(this.preset, bounds)
     if (this.renderProfile !== 'lit' || !this.safeAreaProvider) return base
     const fit = this.defaultFramingPose()
-    if (this.sky) return fit // the whole board, afloat among the clouds
+    if (this.sky) return fit
     if (fit.distance <= base.distance) return { ...fit, distance: base.distance }
     const maxDistance = fit.distance * this.connLabelCapPx(fit) / 5
     if (maxDistance <= base.distance) return base
@@ -3223,6 +3270,8 @@ export class Scene3D {
   resetCamera(): void {
     this.rig.dirty = false
     this.rig.tweenTo(this.enterTargetPose())
+    // A reduced-motion jump never reaches the animation settle pass.
+    if (!this.rig.isAnimating()) this.updateNodeLod()
   }
 
   /** The camera pose (read-only copy) — hosts derive drill dive/retreat
@@ -3886,6 +3935,7 @@ export class Scene3D {
     const moving = play && this.stepMotion(now)
     const voxeling = this.stepVoxelFragments(now)
     const flowing = play && this.stepFlow(now)
+    this.sceneryMotion?.(now / 1000, play && !this.preview && !this.bareBoard && this.rig.getViewport().width >= 670)
     const hovering = this.stepHandleHover(now)
     const spinning = this.stepShowcase(now, animating)
     // theme bob/spin and breakaway fragments move casters every frame; camera
@@ -4260,6 +4310,7 @@ export class Scene3D {
   private dataSignature(): string {
     const parts: string[] = [
       this.preset,
+      String(this.data.detailsOnHover),
       String(this.data.groups.length),
       // accent-bar inputs: active tab + sanitized Tag snapshot values/colors
       `bar:${this.bottomTab ?? ''}:${this.activeTagGroupId ?? ''}|${this.data.tags.map((t) => `${t.tagId}:${t.value}=${t.color}`).join(',')}`,
@@ -4278,10 +4329,12 @@ export class Scene3D {
         }`,
       )
     }
-    for (const g of this.data.groups)
+    for (const g of this.data.groups) {
+      if (this.sky) parts.push(g.objectIds.join(','))
       parts.push(
         `${g.id}|${g.name}|${g.icon ?? ''}|${g.iconAssignment?.iconLightPath ?? ''}|${g.iconAssignment?.iconDarkPath ?? ''}|${g.borderColor ?? ''}|${g.fillTransparent ? 1 : 0}|${this.selectedIds.has(g.id) ? 1 : 0}`,
       )
+    }
     return parts.join('\n')
   }
 
@@ -4372,11 +4425,6 @@ export class Scene3D {
     const managed = this.activeManagedPerspective()
     if (this.bottomTab !== 'tags' && !managed) return
     const skin = this.skin!
-    const facetColor = (value: { id: string; label: string }) => managed === 'technology'
-      ? resolveTechnologyColor(value.label, skin)
-      : managed === 'status'
-        ? resolveStatusColor(value.id as C4Object['status'], skin)
-        : resolveTeamColor(value.id)
     const managedInteraction = managed ? this.managedPerspectiveInteractions[managed] : null
     const hoveredTag = this.bottomTab === 'tags' && this.hoveredTagId && o.tagAssignments?.[this.hoveredTagId]
       ? this.data.tags.find((tag) => tag.tagId === this.hoveredTagId) ?? null
@@ -4392,7 +4440,7 @@ export class Scene3D {
     const outlineLabel = hoveredTag?.value ?? hoveredFacet?.label ?? pinnedFacet?.outline?.label ?? pinnedTag.outline?.value ?? ''
     const outlineColor = hoveredTag
       ? resolveTagColor(hoveredTag.tagId, this.data.tags, skin) ?? hoveredTag.color
-      : managed ? facetColor({ id: outlineId ?? outlineLabel, label: outlineLabel }) : pinnedTag.outline
+      : managed ? resolveFacetColor(managed, { id: outlineId ?? outlineLabel, label: outlineLabel }, skin) : pinnedTag.outline
         ? resolveTagColor(pinnedTag.outline.tagId, this.data.tags, skin) ?? pinnedTag.outline.color
         : null
     if (outlineId && outlineColor) {
@@ -4402,10 +4450,11 @@ export class Scene3D {
       if (o.type === 'store') {
         const cx = o.size.width / 2
         const cz = o.size.height / 2
+        const padR = padRadius(o) + 4
         const segments = 48
         for (let index = 0; index < segments; index += 1) {
           const angle = (index / segments) * Math.PI * 2
-          points.push(new THREE.Vector3(cx + Math.cos(angle) * (PAD_R + 4), y, cz + Math.sin(angle) * (PAD_R + 4)))
+          points.push(new THREE.Vector3(cx + Math.cos(angle) * padR, y, cz + Math.sin(angle) * padR))
         }
       } else {
         points.push(
@@ -4425,7 +4474,7 @@ export class Scene3D {
     }
 
     const labels = managed
-      ? (pinnedFacet?.labels ?? []).map((value) => ({ id: value.id, color: facetColor(value), text: value.label }))
+      ? (pinnedFacet?.labels ?? []).map((value) => ({ id: value.id, color: resolveFacetColor(managed, value, skin), text: value.label }))
       : pinnedTag.labels.map((tag) => ({ id: tag.tagId, color: resolveTagColor(tag.tagId, this.data.tags, skin) ?? tag.color, text: tag.value }))
     const overflowCount = managed ? pinnedFacet?.overflowCount ?? 0 : pinnedTag.overflowCount
     if (overflowCount > 0 && labels.length > 0) {
@@ -4487,8 +4536,10 @@ export class Scene3D {
       return
     }
     if (!this.skin || !this.palette) return
+    this.clearPlacementPreview()
     const sig = this.dataSignature()
-    if (sig === this.buildSignature) {
+    const hub = this.sky ? hubOf(this.data.objects.map((o) => o.id), this.data.connections) : null
+    if (sig === this.buildSignature && hub === this.skyHub) {
       // positions only — move node/group transforms, rebuild connections + floor stays
       for (const o of this.data.objects) {
         const g = this.nodeGroups.get(o.id)
@@ -4536,7 +4587,7 @@ export class Scene3D {
 
     const tFloor = performance.now()
     this.placeStoreTags()
-    this.skyHub = this.sky ? hubOf(this.data.objects.map((o) => o.id), this.data.connections) : null
+    this.skyHub = hub
     this.buildFloor()
     const floorMs = performance.now() - tFloor
     for (const g of this.data.groups) this.buildPlatform(g, this.platformLift)
@@ -4630,9 +4681,7 @@ export class Scene3D {
     }
   }
 
-  /** Projected-size LOD: hide a node's readable decorations once
-   * its on-screen width falls below readability — dropping it from BOTH the draw
-   * and troika-text passes where nobody could read it. Recomputed only when the
+  /** Refit identity rows and hide optional details. Recomputed only when the
    * camera SETTLES (frameTick edge) or after a build/resize, never per frame, so
    * it changes visibility and title transforms without re-laying out glyphs. */
   private updateNodeLod(): void {
@@ -4648,16 +4697,16 @@ export class Scene3D {
     for (const unit of this.nodeGroups.values()) {
       const size = (unit.userData.lodSize as number | undefined) ?? 200
       const projW = size * pxPerWorld
-      const stage = this.sky ? roofStage(INTER_CAP_EM * projectedUnit, PILL_SIZE, DESCRIPTION_SIZE, projW) : 0
+      const stage = this.data.detailsOnHover ? 0 : roofStage(INTER_CAP_EM * projectedUnit, DESCRIPTION_SIZE, projW)
       const showSecondary = projW >= this.lodSecondaryPx
-      const details = showSecondary && SUB_SIZE * INTER_CAP_EM * projectedUnit >= 5
+      const details = !this.data.detailsOnHover && showSecondary && SUB_SIZE * INTER_CAP_EM * projectedUnit >= 5
       const showPrimary = projW >= this.lodPrimaryPx
       for (const child of unit.children) {
         const tier = child.userData.lod as number | undefined
         if (tier === undefined) continue
         const spots: RoofSpots | undefined = child.userData.roofSpots
         if (spots) {
-          const spot = projW >= LOD_NAME_PX ? spots[stage] : null
+          const spot = spots[stage]
           if (spot && layOnRoof(child, spot)) changed = true
           if (child.visible !== !!spot) {
             child.visible = !!spot
@@ -4667,10 +4716,10 @@ export class Scene3D {
         }
         const space: TitleSpace | undefined = child.userData.titleSpace
         const badge = child.userData.badgeLayout
-        const essential = space || child.userData.storeTag || badge
+        const essential = space || child.userData.storeTag || badge || child.userData.cardContentRole === 'title'
         const want = tier === LOD_SECONDARY
           ? (child.userData.cardContentRole ? details : showSecondary)
-          : showPrimary || (!!essential && projW >= LOD_NAME_PX)
+          : showPrimary || !!essential
         if (badge && want) {
           const scale = details ? 1 : badge.compactScale
           if (child.scale.x !== scale) {
@@ -4764,6 +4813,7 @@ export class Scene3D {
     this.boardBox = null
     this.focusBox = null
     this.refreshFloor = false
+    this.skyLayoutDirty = false
     this.cables.clear()
     this.cityHolder = null
     this.billboards = []
@@ -4784,6 +4834,7 @@ export class Scene3D {
     this.voxelAnimations.clear()
     this.hoveredVoxelId = null
     this.flowUnits = []
+    this.sceneryMotion = undefined
     this.floorGridToggle = null
     this.litFloorGrid = null
 
@@ -5080,10 +5131,11 @@ export class Scene3D {
         const cx = r.x + r.w / 2
         const cz = r.y + r.h / 2
         const tag = this.storeTag(o, r)
-        const x0 = Math.min(r.x, cx - PAD_R, tag?.x ?? Infinity)
-        const z0 = Math.min(r.y, cz - PAD_R, tag?.y ?? Infinity)
-        const x1 = Math.max(r.x + r.w, cx + PAD_R, tag ? tag.x + tag.w : -Infinity)
-        const z1 = Math.max(r.y + r.h, cz + PAD_R, tag ? tag.y + tag.h : -Infinity)
+        const padR = padRadius(o)
+        const x0 = Math.min(r.x, cx - padR, tag?.x ?? Infinity)
+        const z0 = Math.min(r.y, cz - padR, tag?.y ?? Infinity)
+        const x1 = Math.max(r.x + r.w, cx + padR, tag ? tag.x + tag.w : -Infinity)
+        const z1 = Math.max(r.y + r.h, cz + padR, tag ? tag.y + tag.h : -Infinity)
         return { id: o.id, type: o.type, rect: { x: x0, y: z0, w: x1 - x0, h: z1 - z0 } }
       }),
       groups: this.data.groups.map((g) => this.groupRect(g)),
@@ -5180,9 +5232,11 @@ export class Scene3D {
     const b = this.contentBounds()
     let x = b.cx - b.width / 2, z = b.cz - b.height / 2
     let right = x + b.width, bottom = z + b.height
-    const apron = Math.min(56, this.lastFloorPad.x, this.lastFloorPad.y)
-    this.refreshFloor ||= x < board.x + apron || z < board.z + apron ||
-      right > board.x + board.w - apron || bottom > board.z + board.h - apron
+    if (!this.sky) {
+      const apron = Math.min(56, this.lastFloorPad.x, this.lastFloorPad.y)
+      this.refreshFloor ||= x < board.x + apron || z < board.z + apron ||
+        right > board.x + board.w - apron || bottom > board.z + board.h - apron
+    }
     for (const line of this.connLines.values()) {
       for (const p of line) {
         x = Math.min(x, p.x - 45)
@@ -5196,14 +5250,26 @@ export class Scene3D {
     this.focusBox = { x, z, w: Math.max(right, board.x + board.w) - x, h: Math.max(bottom, board.z + board.h) - z }
   }
 
+  /** Compare the final placement to the margins at the last full build.
+   * Keep the street clear and refit on an equally large inward move (undo,
+   * tighter layout). Intermediate drops may have been superseded by now. */
+  private districtNeedsRefit(): boolean {
+    const board = this.boardBox
+    if (!board) return true
+    const { cx, cz, width, height } = this.contentBounds()
+    const apron = this.decorInset + SKY_SHAPE_MARGIN
+    const exceeds = (gap: number, pad: number) => Math.abs(gap - pad) > pad - apron
+    const pad = this.lastFloorPad
+    return exceeds(cx - width / 2 - board.x, pad.x) || exceeds(board.x + board.w - cx - width / 2, pad.x) ||
+      exceeds(cz - height / 2 - board.z, pad.y) || exceeds(board.z + board.h - cz - height / 2, pad.y)
+  }
+
   /** Fast-path node drags reposition WITHOUT a rebuild (dataSignature skips
    * positions) — refresh the decor shortly after the last move so props
    * clear the moved card. Cell-hashed placement keeps far props identical. */
   private scheduleDecorRefresh(geometryMoved = false): void {
-    // Only a shape or route move invalidates the ground's exclusion zones.
-    // Labels have their own replant pass and late models only affect props.
-    if (this.sky && geometryMoved) this.refreshFloor = true
-    if (!this.propPack && !this.refreshFloor) return
+    if (this.sky && geometryMoved) this.skyLayoutDirty = true
+    if (!this.propPack && !this.refreshFloor && !this.skyLayoutDirty) return
     if (this.decorRefreshTimer !== null) clearTimeout(this.decorRefreshTimer)
     this.cancelDecorRefreshIdle()
     this.decorRefreshTimer = setTimeout(() => {
@@ -5227,13 +5293,17 @@ export class Scene3D {
           this.scheduleDecorRefresh()
           return
         }
-        if (this.refreshFloor) {
+        if (this.refreshFloor || (this.skyLayoutDirty && this.districtNeedsRefit())) {
           this.buildSignature = ''
           this.rebuild()
           return
         }
-        if (!this.propPack) return
-        this.refreshDecor()
+        if (this.sky && this.skyLayoutDirty) {
+          this.skyLayoutDirty = false
+          this.skyReplant = false
+          if (this.sky.replant(this.skyNames(), this.skyPlanting(), this.skyObstacles())) this.requestRender()
+        }
+        if (this.propPack) this.refreshDecor()
       }
       if (typeof requestIdleCallback === 'function') this.decorRefreshIdle = requestIdleCallback(run, { timeout: 500 })
       else run()
@@ -6375,7 +6445,7 @@ export class Scene3D {
     const r = this.groupRect(g)
     const selected = this.selectedIds.has(g.id)
     const blueprint = this.style.groups === 'blueprint'
-    const district = this.sky ? skyPalette(this.style.scenery) : null
+    const district = this.sky ? skyPalette(this.style.scenery, palette.dark) : null
     const ground = district ? withAlpha(district.finishes.walk, district.platformOpacity) : null
     const unit = new THREE.Group()
     unit.position.set(r.x, 0, r.y)
@@ -6599,6 +6669,9 @@ export class Scene3D {
     shadow.userData.shadowShape = 'roundedRect' // dev-probe marker
     shadow.rotation.x = -Math.PI / 2
     shadow.position.set(w / 2 + (selected ? 13 : 10), baseY + 0.3, sh.cz + (selected ? 16 : 12))
+    // Keep the type legible at overview scale by trading the soft
+    // contact shadow for the extra text draw on small cards.
+    shadow.userData.lod = LOD_PRIMARY
     if (!roof) unit.add(shadow)
 
     // theme custom body: a billboard/GLTF asset replaces the slab;
@@ -6608,13 +6681,15 @@ export class Scene3D {
       if (assetTop !== null) {
         unit.userData.topY = assetTop
         const label = this.addText({
-          text: o.name,
+          text: `${o.name}\n[${objectTypeBadgeLabel(o.type)}]`,
+          align: 'center',
           font: 'inter600',
           size: NAME_SIZE,
           color: colorAlpha(external ? objSkin.textExternal : objSkin.text).color,
           anchorX: 'center',
         })
         label.userData.lod = LOD_PRIMARY
+        label.userData.cardContentRole = 'title'
         label.position.set(w / 2, baseY + 0.45, h + 10)
         unit.add(label)
         // asset bodies have no top face — the affordance rides the floor
@@ -6760,14 +6835,13 @@ export class Scene3D {
     const z = topY + 0.3 // content layer
 
     // Reserve space for the name before fitting secondary information.
-    // Short cards drop the badge before giving up a readable title line.
-    const sub = objectShortDescription(o) ?? ''
+    // On short cards fit the icon, name and type together as on a roof.
+    const sub = this.data.detailsOnHover ? '' : objectShortDescription(o) ?? ''
     const textMaxW = Math.max(1, person ? personTextBox(person).width : w - 18)
     const firstTop = person
       ? 38 + personContentTop({ width: w, height: h, descriptionLines: 0, titleSize: NAME_SIZE * 3 })
       : Math.min(38, Math.max(6, h - 24))
-    const showBadge = h - firstTop >= 49 && textMaxW > 48
-    const lastBottom = Math.max(firstTop + 1, h - (showBadge ? 31 : 9))
+    const lastBottom = Math.max(firstTop + 1, h - 31)
     const available = lastBottom - firstTop
     const title = fitTitle(o.name, textMaxW, available)
     const titleH = title.height * title.scale
@@ -6788,7 +6862,8 @@ export class Scene3D {
     // drops out, enlarge the badge only within the space the name can spare.
     const typeLabel = objectTypeBadgeLabel(o.type)
     const badgeRoom = (person ? person.bodyW : w) - CARD_PAD_X * 2
-    const pillW = Math.min(badgeRoom, inkWidth(typeLabel, PILL_SIZE) + 14)
+    const pillW = inkWidth(typeLabel, PILL_SIZE) + 14
+    const fitRows = !!roof || h - firstTop < 49 || pillW > badgeRoom
     const pillX = (w - pillW) / 2
     const compactTop = person ? firstTop : Math.max(titleTop - 1, 6)
     const badgeBottom = content.typeBadgeTopY + PILL_H
@@ -6798,13 +6873,13 @@ export class Scene3D {
       height: title.height, xRoom: textMaxW / title.width, baseScale: title.scale,
       top: titleTop, bottom: titleTop + rowHeight,
       compactTop,
-      compactBottom: showBadge ? badgeBottom - PILL_H * compactScale - DESCRIPTION_TO_TYPE_BADGE_GAP : h - 10,
+      compactBottom: badgeBottom - PILL_H * compactScale - DESCRIPTION_TO_TYPE_BADGE_GAP,
     }
-    const descriptionWidth = roof ? Math.max(0, ...fittedDescription.lines.map(line => inkWidth(line, fittedDescription.fontSize))) : 0
-    const looks = roof && ROOF_STAGES.map((stage) => roofLook(
+    const descriptionWidth = fitRows ? Math.max(0, ...fittedDescription.lines.map(line => inkWidth(line, fittedDescription.fontSize))) : 0
+    const looks = !fitRows ? null : ROOF_STAGES.map((stage) => roofLook(
       stage,
       { top: person ? firstTop : 6, bottom: h - 7, width: textMaxW },
-      { icon: !person, title, description: descriptionH, descriptionWidth, badge: showBadge ? PILL_H : 0, badgeWidth: pillW },
+      { icon: !person, title, description: descriptionH, descriptionWidth, badge: PILL_H, badgeWidth: pillW },
     ))
     const spread = roofPlacer(looks, content.centerX)
     const onIcon = ({ icon }: RoofLook) => icon && { z: icon.z, sx: icon.size / 20 }
@@ -6924,10 +6999,10 @@ export class Scene3D {
 
     // Compact shape-type badge. Technology stays represented by the icon and
     // perspective bars; this identity line is stable and localized like 2D.
-    if (showBadge) {
+    {
       const badgeLayout = { width: pillW, cx: content.centerX, bottom: badgeBottom, compactScale }
-      const chip = roof ? roof.chip : tones.badge ?? objSkin.badgeBg
-      const pill = this.shapes.plate(pillW, PILL_H, this.shapes.radius(PILL_RADIUS), this.surface('chrome', chip, { depthWrite: false }))
+      const chip = roof ? roof.chip.bg : tones.badge ?? objSkin.badgeBg
+      const pill = this.shapes.plate(pillW, PILL_H, this.shapes.radius(roof?.chip.radius ?? PILL_RADIUS), this.surface('chrome', chip, { depthWrite: false }))
       pill.userData.cardContentRole = 'typeBadge'
       pill.userData.cardContentAnchor = { x: content.centerX, z: content.typeBadgeTopY }
       pill.userData.badgeLayout = badgeLayout
@@ -6943,7 +7018,7 @@ export class Scene3D {
         // pale pink on cream" — #56524C on #F1EFEB is 6.9:1, the warm key
         // light lifts the pill further)
         color:
-          roof ? roof.ink : this.renderProfile === 'lit'
+          roof ? roof.chip.text : this.renderProfile === 'lit'
             ? colorAlpha(ensureContrast(objSkin.badgeText, colorAlpha(chip).color, LIT_SMALL_INK_CONTRAST)).color
             : objSkin.badgeText,
         anchorX: 'center',
@@ -6962,17 +7037,17 @@ export class Scene3D {
     }
     const titleW = Math.min(textMaxW, title.width * Math.max(title.scale, rowHeight / title.height))
     this.cardTextRects.set(o.id, [
-      ...(showBadge ? [{
+      {
         x: content.centerX - pillW * compactScale / 2, y: badgeBottom - PILL_H * compactScale,
         w: pillW * compactScale, h: PILL_H * compactScale,
-      }] : []),
+      },
       { x: content.centerX - titleW / 2, y: titleTop, w: titleW, h: rowHeight },
     ])
 
     // bottom accent bar — ONLY while a BottomBar "color by" tab is active, the
     // 2D engine's exact rule (no tab → no bar; deliberately no always-on tech
     // strip). Same shared color resolution (tags
-    // segmented / first tech / status), same skin height + opacity.
+    // segmented / technologies / status), same skin height + opacity.
     if (this.bottomTab) {
       const colors = resolveObjectBottomBarColors(
         o,
@@ -7012,18 +7087,17 @@ export class Scene3D {
   }
 
   /** Paint and lettering of a roof of the sky world. */
-  private skyRoof(o: C4Object): { css: string; ink: string; quiet: string; chip: string; mark: string } {
+  private skyRoof(o: C4Object) {
     const theme = skyThemeKey(this.style.scenery)
     const role = o.id === this.skyHub ? 'api' : o.scope === 'external' ? 'guest' : 'roof'
-    const { chipMix, ...paint } = roofPaint(theme, role, this.resolvedTheme === 'dark')
-    return { ...paint, chip: mixColors(paint.css, paint.ink, chipMix) }
+    return roofPaint(theme, role, this.resolvedTheme === 'dark')
   }
 
   /** What the pointer meets of a building the district draws. It grows with
    * the floors that part, so that they never slip away from the pointer. */
   private addSkyHitBox(unit: THREE.Group, o: C4Object, baseY: number, w: number, height: number, d: number): void {
-    const round = o.type === 'store'
-    const geometry = round ? new THREE.CylinderGeometry(DRUM_R, DRUM_R, height, 24) : new THREE.BoxGeometry(w, height, d)
+    const radius = o.type === 'store' ? drumRadius(o.size) : 0
+    const geometry = radius ? new THREE.CylinderGeometry(radius, radius, height, 24) : new THREE.BoxGeometry(w, height, d)
     const box = new THREE.Mesh(geometry.translate(0, height / 2, 0), new THREE.MeshBasicMaterial({ visible: false }))
     box.position.set(w / 2, baseY, d / 2)
     box.userData.pick = { kind: 'object', id: o.id } satisfies PickTarget
@@ -7039,6 +7113,7 @@ export class Scene3D {
     const { width: w, height: h } = o.size
     const cx = w / 2, cz = h / 2, top = baseY + DRUM_H
     const roof = this.skyRoof(o)
+    const radius = drumRadius(o.size)
     const unit = new THREE.Group()
     unit.userData.topY = baseY + 0.6
     unit.userData.lodSize = w
@@ -7049,11 +7124,9 @@ export class Scene3D {
     const texture = o.icon ? this.objectIcon(o) : iconTexture('database', roof.mark)
     // a long name reads larger on two lines, a short one leaves the mark more room
     const caption = storeTagText(o)
-    const title = inkWidth(caption, NAME_SIZE) <= DRUM_R * 1.35
-      ? fitTitle(caption, DRUM_R * 1.35, NAME_SIZE * TITLE_STEP)
-      : fitTitle(caption, DRUM_R * 1.12, NAME_SIZE * TITLE_STEP * 3)
+    const title = lidTitle(caption, radius)
     const sub = fitObjectDescription({
-      text: objectShortDescription(o) ?? '', maxWidth: DRUM_R * 1.58, measureText: inkWidth, maxLines: 2,
+      text: this.data.detailsOnHover ? '' : objectShortDescription(o) ?? '', maxWidth: radius * 1.58, measureText: inkWidth, maxLines: 2,
     })
     const summary = {
       width: Math.max(0, ...sub.lines.map(line => inkWidth(line, sub.fontSize))),
@@ -7062,7 +7135,7 @@ export class Scene3D {
     const type = objectTypeBadgeLabel(o.type)
     // Less padding on the small circular face keeps the type legible.
     const chip = { width: inkWidth(type, PILL_SIZE) + 7, height: PILL_H - 3 }
-    const looks = ROOF_STAGES.map(stage => lidDetails(stage, DRUM_R, title, summary, chip))
+    const looks = ROOF_STAGES.map(stage => lidDetails(stage, radius, title, summary, chip))
     const spread = roofPlacer(looks, cx, cz)
     if (texture) {
       const badge = new THREE.Mesh(
@@ -7097,14 +7170,14 @@ export class Scene3D {
       spread(note, look => look.description)
       unit.add(note)
     }
-    const pill = this.shapes.plate(chip.width, chip.height, this.shapes.radius(PILL_RADIUS), this.surface('chrome', roof.chip, { depthWrite: false }))
+    const pill = this.shapes.plate(chip.width, chip.height, this.shapes.radius(roof.chip.radius), this.surface('chrome', roof.chip.bg, { depthWrite: false }))
     pill.userData.cardContentRole = 'typeBadge'
     pill.userData.lod = LOD_PRIMARY
     pill.position.set(cx, top + 0.4, cz)
     spread(pill, look => look.badge, { w: chip.width, h: chip.height })
     unit.add(pill)
     const label = this.addText({
-      text: type, size: PILL_SIZE, font: 'inter600', color: roof.ink, anchorX: 'center', anchorY: 'middle',
+      text: type, size: PILL_SIZE, font: 'inter600', color: roof.chip.text, anchorX: 'center', anchorY: 'middle',
     })
     label.userData.cardContentRole = 'typeBadgeText'
     label.userData.lod = LOD_PRIMARY
@@ -7116,7 +7189,7 @@ export class Scene3D {
       colors.forEach((color, i) => {
         const share = (Math.PI * 2) / colors.length
         const arc = new THREE.Mesh(
-          new THREE.CylinderGeometry(DRUM_R + 1.4, DRUM_R + 1.4, 5, 48, 1, true, i * share, share),
+          new THREE.CylinderGeometry(radius + 1.4, radius + 1.4, 5, 48, 1, true, i * share, share),
           this.surface('drumBand', color, { side: THREE.DoubleSide }),
         )
         arc.position.set(cx, top - 3, cz)
@@ -7126,14 +7199,14 @@ export class Scene3D {
     }
     if (this.selectedIds.has(o.id)) {
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(DRUM_R + 0.5, DRUM_R + 4.5, 48),
+        new THREE.RingGeometry(radius + 0.5, radius + 4.5, 48),
         this.surface('selectionRing', skyPalette(this.style.scenery).wires.signal, { depthWrite: false }),
       )
       ring.rotation.x = -Math.PI / 2
       ring.position.set(cx, top + 0.2, cz)
       unit.add(ring)
     }
-    this.addExpandGlyph(unit, o, baseY + 0.45, { x: cx + PAD_R * 0.62, z: cz - PAD_R * 0.62 - 26, bg: roof.chip, fg: roof.mark })
+    this.addExpandGlyph(unit, o, baseY + 0.45, { x: cx + padRadius(o) * 0.62, z: cz - padRadius(o) * 0.62 - 26, bg: roof.chip.bg, fg: roof.chip.text })
     return unit
   }
 
@@ -7172,7 +7245,7 @@ export class Scene3D {
    * (Model Viewer drill affordance; only objects the host listed in
    * `expandableIds` get one, so the editor never shows it). Pickable: a
    * single click drills via PickTarget 'expand'. LOD tier PRIMARY — it hides
-   * with the name once the card is a bare slab (and an invisible glyph is
+   * with the other small decorations (and an invisible glyph is
    * not clickable: pickClient skips invisible hits). */
   private addExpandGlyph(
     unit: THREE.Group,
@@ -7207,6 +7280,8 @@ export class Scene3D {
   private buildStandee(o: C4Object, baseY: number): THREE.Group {
     if (this.sky) return this.buildSkyDrum(o, baseY)
     const skin = this.skin!
+    const radius = drumRadius(o.size)
+    const padR = padRadius(o)
     const palette = this.palette!
     const objSkin = skin.objects.store
     const selected = this.selectedIds.has(o.id)
@@ -7253,19 +7328,19 @@ export class Scene3D {
     const theta0 = pixel ? -Math.PI / 8 : 0
 
     // footprint pad + shadow
-    const pad = new THREE.Mesh(new THREE.CircleGeometry(PAD_R, radial, theta0), this.surface('pad', palette.padFill, { depthWrite: false }))
+    const pad = new THREE.Mesh(new THREE.CircleGeometry(padR, radial, theta0), this.surface('pad', palette.padFill, { depthWrite: false }))
     pad.rotation.x = -Math.PI / 2
     pad.position.set(cx, baseY + 0.2, cz)
     pad.userData.pick = { kind: 'object', id: o.id } satisfies PickTarget
     unit.add(pad)
     this.pickables.push(pad)
-    const padRing = new THREE.Mesh(new THREE.RingGeometry(PAD_R - 1, PAD_R, radial, 1, theta0), this.surface('padRing', palette.padBorder, { depthWrite: false }))
+    const padRing = new THREE.Mesh(new THREE.RingGeometry(padR - 1, padR, radial, 1, theta0), this.surface('padRing', palette.padBorder, { depthWrite: false }))
     padRing.rotation.x = -Math.PI / 2
     padRing.position.set(cx, baseY + 0.25, cz)
     unit.add(padRing)
     if (this.renderProfile === 'lit') {
       // the drum's key-light shadow starts AT the drum: a pad that did not
-      // receive cut the first 13 units of it (PAD_R − DRUM_R) out of every
+      // receive cut the first 13 units of it (padR − radius) out of every
       // drum's shadow, which then began past a lit cream ring — the critic's
       // "drop shadows far from their casters" (lamp pass 2026-10-10)
       pad.receiveShadow = true
@@ -7278,7 +7353,7 @@ export class Scene3D {
     // as an oversized offset coffee stain)
     const litSdf = this.renderProfile === 'lit'
     const shadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(PAD_R * (litSdf ? 1.7 : 2.2), PAD_R * (litSdf ? 1.7 : 2.2)),
+      new THREE.PlaneGeometry(padR * (litSdf ? 1.7 : 2.2), padR * (litSdf ? 1.7 : 2.2)),
       new THREE.MeshBasicMaterial({ color: sh.color, transparent: true, opacity: sh.alpha * (litSdf ? 0.3 : 0.75), alphaMap: blobTexture(), depthWrite: false, toneMapped: false }),
     )
     shadow.rotation.x = -Math.PI / 2
@@ -7315,7 +7390,7 @@ export class Scene3D {
     if (drumLighting) {
       const shell = tones.ownFill ? drumTint : tones.shell ?? palette.nightStone?.face ?? '#62595a'
       drum = new THREE.Mesh(
-        new THREE.CylinderGeometry(DRUM_R, DRUM_R, DRUM_H, 48, 1, true, theta0),
+        new THREE.CylinderGeometry(radius, radius, DRUM_H, 48, 1, true, theta0),
         litSurface('drum', shell, {}, drumLighting),
       )
       drum.castShadow = true
@@ -7327,8 +7402,8 @@ export class Scene3D {
       // shading posterizes into 8 flat faces rather than a smooth sweep.
       const drumContrast = this.env3d?.shading?.drumContrast ?? 1
       const drumGeo: THREE.BufferGeometry = pixel
-        ? new THREE.CylinderGeometry(DRUM_R, DRUM_R, DRUM_H, radial, 1, true, theta0).toNonIndexed()
-        : new THREE.CylinderGeometry(DRUM_R, DRUM_R, DRUM_H, radial, 1, true, theta0)
+        ? new THREE.CylinderGeometry(radius, radius, DRUM_H, radial, 1, true, theta0).toNonIndexed()
+        : new THREE.CylinderGeometry(radius, radius, DRUM_H, radial, 1, true, theta0)
       const pos = drumGeo.getAttribute('position')
       const colors = new Float32Array(pos.count * 3)
       const c = new THREE.Color()
@@ -7392,8 +7467,8 @@ export class Scene3D {
         }
         const arc = new THREE.Mesh(
           new THREE.CylinderGeometry(
-            DRUM_R + 0.4,
-            DRUM_R + 0.4,
+            radius + 0.4,
+            radius + 0.4,
             bandH,
             pixel ? Math.max(1, Math.ceil(radial / colors.length)) : 48,
             1,
@@ -7417,19 +7492,19 @@ export class Scene3D {
     const lit = this.renderProfile === 'lit'
     const ceramic = tones.lid ?? palette.nightStone?.edge ?? '#EFE7D8'
     const lidCss = lit ? mixColors(ceramic, drumTint, 0.1) : mixColors(surface, drumTint, 0.26)
-    const lid = new THREE.Mesh(new THREE.CircleGeometry(DRUM_R + 1, radial, theta0), this.surface('drumLid', lidCss))
+    const lid = new THREE.Mesh(new THREE.CircleGeometry(radius + 1, radial, theta0), this.surface('drumLid', lidCss))
     lid.rotation.x = -Math.PI / 2
     lid.position.set(cx, baseY + lift + DRUM_H + 0.2, cz)
     unit.add(lid)
     if (lit) {
-      const housing = drumHousing(DRUM_R, DRUM_H, this.sceneTime)
+      const housing = drumHousing(radius, DRUM_H, this.sceneTime)
       housing.position.set(cx, baseY + lift, cz)
       // The ribs separate charcoal stores from their shadows at fit-to-view.
       housing.userData.lod = LOD_PRIMARY
       unit.add(housing)
       this.hasAmbientMotion = true
       const lip = new THREE.Mesh(
-        new THREE.TorusGeometry(DRUM_R + 0.4, 1.1, 8, 40),
+        new THREE.TorusGeometry(radius + 0.4, 1.1, 8, 40),
         this.surface('drum', mixColors(ceramic, drumTint, 0.12)),
       )
       lip.rotation.x = Math.PI / 2
@@ -7438,7 +7513,7 @@ export class Scene3D {
       unit.add(lip)
     } else {
       const lidRing = new THREE.Mesh(
-        new THREE.RingGeometry(DRUM_R - 0.5, DRUM_R + 1, radial, 1, theta0),
+        new THREE.RingGeometry(radius - 0.5, radius + 1, radial, 1, theta0),
         this.surface('padRing', mixColors(palette.padBorder, drumTint, 0.45), { depthWrite: false }),
       )
       lidRing.rotation.x = -Math.PI / 2
@@ -7459,7 +7534,7 @@ export class Scene3D {
     if (drumIconTex) {
       // The catalog paints the dark variant for a dark surface. Give
       // the icon a matching disk so white glyphs still read over the ribs.
-      const z = cz + DRUM_R + (lit ? 2.2 : 1.2)
+      const z = cz + radius + (lit ? 2.2 : 1.2)
       if (lit) {
         const disk = tones.disk ?? (palette.nightStone && this.resolvedTheme === 'dark' ? objSkin.badgeBg : '#F7EAD9')
         const backing = new THREE.Mesh(new THREE.CircleGeometry(17, 36), this.surface('chrome', disk))
@@ -7495,7 +7570,7 @@ export class Scene3D {
       badge.add(letter)
       badge.userData.drumBadge = true // dev-probe marker (nodeFaces)
       badge.userData.lod = LOD_PRIMARY
-      badge.position.set(cx, baseY + lift + DRUM_H / 2, cz + DRUM_R + 1.2)
+      badge.position.set(cx, baseY + lift + DRUM_H / 2, cz + radius + 1.2)
       unit.add(badge)
     }
 
@@ -7506,7 +7581,7 @@ export class Scene3D {
     // like the connection labels: the studio tag grey read faint on its plate
     // (tp2-final-dpr1/workbench-labels.png).
     const tagLabel = storeTagText(o)
-    const tagRect = this.storeTagLocal.get(o.id) ?? storeTagRect(o, { x: 0, y: 0, w, h }, CAMERA_PRESETS[this.preset].rz, DRUM_R)
+    const tagRect = this.storeTagLocal.get(o.id) ?? storeTagRect(o, { x: 0, y: 0, w, h }, CAMERA_PRESETS[this.preset].rz, radius)
     if (tagRect) {
       const tagW = tagRect.w
       const tag = this.shapes.plate(tagW, STORE_TAG_H, this.shapes.radius(7), this.surface('tagPlate', palette.tagBg))
@@ -7534,17 +7609,23 @@ export class Scene3D {
       tagText.userData.lod = LOD_PRIMARY
       tagText.userData.storeTag = 'text'
       tagText.userData.titleSpace = {
-        xRoom: 1.16, height: SUB_SIZE, baseScale: 1, top: tagRect.y + 1, bottom: tagRect.y + STORE_TAG_H - 1,
-        compactTop: tagRect.y + 1, compactBottom: tagRect.y + STORE_TAG_H - 1,
+        xRoom: 1.16, height: SUB_SIZE, baseScale: 1, top: tagRect.y + 1, bottom: tagRect.y + 17,
+        compactTop: tagRect.y + 1, compactBottom: tagRect.y + 17,
       } satisfies TitleSpace
-      tagText.position.set(tagRect.x + tagW / 2, baseY + 0.6, tagRect.y + STORE_TAG_H / 2 + 0.5)
-      unit.add(tagText)
+      tagText.position.set(tagRect.x + tagW / 2, baseY + 0.6, tagRect.y + 9)
+      const typeText = this.addText({
+        text: objectTypeBadgeLabel(o.type), font: 'inter600', size: PILL_SIZE,
+        color: colorAlpha(tagInk).color, anchorX: 'center', anchorY: 'middle',
+      })
+      typeText.userData.cardContentRole = 'typeBadgeText'
+      typeText.position.set(tagRect.x + tagW / 2, baseY + 0.6, tagRect.y + 23)
+      unit.add(tagText, typeText)
     }
 
     // selection ring around the pad
     if (selected) {
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(PAD_R + 2, PAD_R + 6, radial, 1, theta0),
+        new THREE.RingGeometry(padR + 2, padR + 6, radial, 1, theta0),
         this.surface('selectionRing', withAlpha(objSkin.strokeSelected, 0.5), { depthWrite: false }),
       )
       ring.rotation.x = -Math.PI / 2
@@ -7554,8 +7635,8 @@ export class Scene3D {
 
     // expand-into-lower-level affordance riding the pad's top-right corner
     this.addExpandGlyph(unit, o, baseY + 0.45, {
-      x: cx + PAD_R * 0.62,
-      z: cz - PAD_R * 0.62 - 26,
+      x: cx + padR * 0.62,
+      z: cz - padR * 0.62 - 26,
       bg: mixColors(surface, drumTint, 0.2),
       fg: objSkin.icon,
     })
@@ -7589,6 +7670,7 @@ export class Scene3D {
     }
     const skin = this.skin
     if (!skin) return
+    this.clearPlacementPreview()
     const connBuildT0 = performance.now()
     // a pending placement pass placed the labels this build disposes
     this.cancelLabelJob()
@@ -7658,6 +7740,7 @@ export class Scene3D {
     this.connLines.clear()
     this.arrowDebug = []
     this.flowUnits = [] // meshes were in connLayer — already disposed above
+    this.sceneryMotion = undefined
     this.editChrome = null // its meshes too
     this.selectHalo = null
     this.inkUniforms.uInkPhase.value = -1
@@ -7696,13 +7779,15 @@ export class Scene3D {
           // standee carries on its camera side (storeTagRect) — the tag is
           // text, so it is hard. The name printed on the drum rides the
           // drum's own box.
+          const radius = drumRadius(o.size)
           labelOccluders.push({
-            box: { x: cx - DRUM_R - 2, y: cz - DRUM_R - 2, w: 2 * DRUM_R + 4, h: 2 * DRUM_R + 4 },
+            box: { x: cx - radius - 2, y: cz - radius - 2, w: 2 * radius + 4, h: 2 * radius + 4 },
             bottom: baseY,
             top: baseY + DRUM_H,
           })
+          const padR = padRadius(o)
           labelOccluders.push({
-            box: { x: cx - PAD_R - 4, y: cz - PAD_R - 4, w: 2 * PAD_R + 8, h: 2 * PAD_R + 8 },
+            box: { x: cx - padR - 4, y: cz - padR - 4, w: 2 * padR + 8, h: 2 * padR + 8 },
             bottom: baseY,
             top: baseY + 0.5,
           })
@@ -7740,7 +7825,8 @@ export class Scene3D {
     // inkLine.INK_DIM_OPACITY has the measurement).
     const focusMode = this.selectedIds.size > 0
     const styleArmed = this.connAnimationsEnabled && this.sceneMotion && this.highlightStyle !== 'none' && !this.rig.prefersReducedMotion()
-    const anim = resolveConnectionAnimation(skin)
+    const palette = resolveConnectionAnimation(skin)
+    const motion = this.theme3d?.connectionMotion
     const objectById = new Map(this.data.objects.map((object) => [object.id, object]))
     const groupById = new Map(this.data.groups.map((group) => [group.id, group]))
     // In flat mode the lit profile prints a casing and core on the board.
@@ -7767,7 +7853,7 @@ export class Scene3D {
     const beadOn = styleArmed && this.highlightStyle === 'traveling-dot' && !this.rig.prefersReducedMotion()
 
     const signals: SignalRoute[] = []
-    for (const conn of this.data.connections) {
+    for (const [index, conn] of this.data.connections.entries()) {
       const fromObject = objectById.get(conn.fromId)
       const toObject = objectById.get(conn.toId)
       const managed = this.activeManagedPerspective()
@@ -7806,6 +7892,7 @@ export class Scene3D {
       if (!fromRect || !toRect) continue
       const isLower = conn.kind === 'lower'
       const highlighted = this.selectedIds.has(conn.id) || this.selectedIds.has(conn.fromId)
+      const anim = highlighted && styleArmed ? signalPalette(palette, motion, (fromObject ?? toObject)?.type) : palette
       const perspectiveTag = this.bottomTab === 'tags'
         ? resolveConnectionPerspectiveTag(
           fromObject ?? groupById.get(conn.fromId),
@@ -7825,13 +7912,7 @@ export class Scene3D {
         : null
       const perspectiveColor = perspectiveTag
         ? resolveTagColor(perspectiveTag.tagId, this.data.tags, skin)
-        : perspectiveFacet && managed === 'technology'
-          ? resolveTechnologyColor(perspectiveFacet.label, skin)
-          : perspectiveFacet && managed === 'status'
-            ? resolveStatusColor(perspectiveFacet.id as C4Object['status'], skin)
-            : perspectiveFacet && managed === 'teams'
-              ? resolveTeamColor(perspectiveFacet.id)
-              : null
+        : perspectiveFacet && managed ? resolveFacetColor(managed, perspectiveFacet, skin) : null
       const strokeCss = highlighted
         ? skin.connections.highlight
         : perspectiveColor ?? (isLower ? skin.connections.lower : skin.connections.normal)
@@ -7856,7 +7937,7 @@ export class Scene3D {
         edit?.mode === 'waypoint' && edit.connId === conn.id ? { ...conn, waypoints: edit.working } : conn
       // Flat lines leave room for the arrowhead. Cables run wall to wall.
       const geom = this.cableMode
-        ? cablePath(effConn, fromRect, toRect, fromObject?.type === 'store' ? DRUM_R : undefined, toObject?.type === 'store' ? DRUM_R : undefined)
+        ? cablePath(effConn, fromRect, toRect, fromObject?.type === 'store' ? drumRadius(fromObject.size) : undefined, toObject?.type === 'store' ? drumRadius(toObject.size) : undefined)
         : connectionPath(effConn, fromRect, toRect)
       this.connGeoms.set(conn.id, geom)
       const pts = samplePath(geom, 24)
@@ -7886,7 +7967,10 @@ export class Scene3D {
         if (old === cable) oldCables.delete(conn.id)
         this.cables.set(conn.id, cable)
         if (highlighted && styleArmed) {
-          signals.push({ line: cable.line, phase: seed / 0x100000000, radius: cable.radius, strength: alpha, color: signal })
+          signals.push({
+            line: cable.line, phase: seed / 0x100000000, radius: cable.radius, strength: alpha, color: signal,
+            index, colors: motion ? anim : undefined,
+          })
         }
         this.connLines.set(conn.id, cable.line)
         cable.mesh.userData.pick = { kind: 'connection', id: conn.id } satisfies PickTarget
@@ -7919,7 +8003,7 @@ export class Scene3D {
         // a drum is a circle in its rect: the line meets its pad circle at
         // both ends, the 2D route kept up to there (inkHeadOnDisc)
         const padOf = (o: C4Object | undefined, r: Rect): InkDisc | null =>
-          o?.type === 'store' ? { x: r.x + r.w / 2, z: r.y + r.h / 2, r: PAD_R } : null
+          o?.type === 'store' ? { x: r.x + r.w / 2, z: r.y + r.h / 2, r: padRadius(o) } : null
         const toDisc = padOf(toObject, toRect)
         const fromDisc = padOf(fromObject, fromRect)
         let head: InkHead = { x: a.x, z: a.y, angle: a.angle, y: this.inkHeadLift(conn.toId) }
@@ -7932,7 +8016,10 @@ export class Scene3D {
           inkPts.map((p) => ({ x: p.x, y: 0, z: p.y })),
         )
         const bead = highlighted && beadOn
-        const made = this.addInkLine(conn.id, inkPts, head, ink, dash, bead)
+        const packet = bead && motion
+          ? { phase: { value: 0 }, color: anim.color, rim: motion.rim, trail: motion.trail }
+          : undefined
+        const made = this.addInkLine(conn.id, inkPts, head, ink, dash, bead, packet)
         if (made) inks.push({ ...made, highlighted })
         this.arrowDebug.push({
           connId: conn.id,
@@ -7951,10 +8038,10 @@ export class Scene3D {
         })
         // focus animation on the highlighted (source/selected) connection:
         // 'Point mobile' is the bead the core paints (addInkLine) — its unit
-        // only drives the shared phase; the other styles keep their port
-        if (bead) this.addInkBead(conn.id, geom, inkPts, made?.beadKs ?? [])
+        // only drives the phase; the other styles keep their port
+        if (bead) this.addInkBead(conn.id, geom, inkPts, made?.beadKs ?? [], index, packet)
         else if (highlighted && styleArmed && this.highlightStyle !== 'traveling-dot')
-          this.buildFlowEffect(geom, pts, width, anim, { coreCss: ink.core, rimCss: INK_SETS[inkSet].rim })
+          this.buildFlowEffect(geom, pts, width, anim, { coreCss: ink.core, rimCss: INK_SETS[inkSet].rim }, index)
       } else {
         width = highlighted
           ? Math.max(2.6, skin.connections.strokeWidthHighlight * 1.2)
@@ -7975,7 +8062,7 @@ export class Scene3D {
         }
 
         // focus animation on the highlighted (source/selected) connection
-        if (highlighted && styleArmed) this.buildFlowEffect(geom, pts, width, anim)
+        if (highlighted && styleArmed) this.buildFlowEffect(geom, pts, width, anim, null, index)
 
         // arrowhead (engine: 14px, at the target edge point)
         const arrowGeo = new THREE.BufferGeometry()
@@ -7992,9 +8079,10 @@ export class Scene3D {
           new THREE.BufferAttribute(new Float32Array([ax, 0, ay, bx + nx, 0, by + ny, bx - nx, 0, by - ny]), 3),
         )
         arrowGeo.setIndex([0, 2, 1])
-        this.connLayer.add(
-          new THREE.Mesh(arrowGeo, dim(this.surface('ribbon', strokeCss, { depthWrite: false, side: THREE.DoubleSide }))),
-        )
+        const arrow = new THREE.Mesh(arrowGeo, dim(this.surface('ribbon', strokeCss, { depthWrite: false, side: THREE.DoubleSide })))
+        arrow.userData.connId = conn.id
+        arrow.userData.arrow = true
+        this.connLayer.add(arrow)
         this.arrowDebug.push({
           connId: conn.id,
           toId: conn.toId,
@@ -8017,7 +8105,7 @@ export class Scene3D {
       // applied along the path normal — the 2D engine's label placement — and
       // the plate is pickable so grabbing it starts the label-slide gesture.
       const labelSize = labelProfile ? CONN_LABEL_SIZE_LIT : SUB_SIZE
-      const caption = boardCaption(conn.label ?? '', labelSize)
+      const caption = boardCaption(this.connectionCaption(conn) ?? '', labelSize)
       if (caption) {
         const draggingLabel = edit?.mode === 'label' && edit.connId === conn.id
         const t = draggingLabel ? edit.t : (conn.labelPosition ?? 0.5)
@@ -8072,12 +8160,14 @@ export class Scene3D {
         // at full opacity: depth-tested against the slabs and cables, so a
         // plate behind a card still hides, and nothing beneath shows through.
         // The flat profile keeps the 2D rule (the skin's plate, on the line).
-        const labelBg = labelProfile
+        const paint = this.sky ? labelPaint(skyThemeKey(this.style.scenery), this.resolvedTheme === 'dark') : null
+        const plateR = this.shapes.radius(paint?.radius ?? 5)
+        const labelBg = paint?.bg ?? (labelProfile
           ? colorAlpha(this.palette && (this.palette.nightStone || captions === 'drawn') ? this.palette.tagBg : skin.connections.labelBg).color
-          : skin.connections.labelBg
+          : skin.connections.labelBg)
         const plateMat = this.surface('connLabel', labelBg)
         if (labelProfile) plateMat.transparent = true
-        const plate = this.shapes.plate(lw, plateH, this.shapes.radius(5), plateMat)
+        const plate = this.shapes.plate(lw, plateH, plateR, plateMat)
         if (captions === 'drawn') {
           // Let the ink pass see the solid paper instead of outlining a
           // hidden cable through the middle of its caption.
@@ -8094,9 +8184,9 @@ export class Scene3D {
         // #E7E6E2 plate (WCAG formula, computed 2026-10-08) — floored at
         // AAA (LIT_SMALL_INK_CONTRAST) against the plate it sits on: at AA
         // it read "light grey on cream" (loop 4 r3 workbench-labels.png)
-        const labelCss = labelProfile
+        const labelCss = paint?.text ?? (labelProfile
           ? ensureContrast(skin.connections.labelText, labelBg, LIT_SMALL_INK_CONTRAST)
-          : skin.connections.labelText
+          : skin.connections.labelText)
         const textSpec = {
           text: caption,
           font: labelProfile ? ('inter600' as const) : ('inter400' as const),
@@ -8173,7 +8263,7 @@ export class Scene3D {
             fullText: caption,
             shown: { state: 'full', text: caption },
             fullGeo: plate.geometry,
-            plateR: this.shapes.radius(5),
+            plateR,
             spots: [],
             lift: labelLift,
             sig,
@@ -8209,6 +8299,9 @@ export class Scene3D {
       if (!this.keepConnProgram(mesh.material)) this.retire(mesh.material)
     }
     this.followSignals(signals)
+    if (motion?.scenery && (signals.length || this.flowUnits.length)) {
+      this.sceneryMotion = buildSceneryMotion(this.connLayer, motion.scenery, this.contentBounds())
+    }
     this.updateBoardFocus()
     // label texts this build did not take back
     for (const bucket of textPool.values()) for (const t of bucket) t.dispose()
@@ -8266,11 +8359,12 @@ export class Scene3D {
     ink: InkStyle,
     dash: readonly [number, number] | null,
     bead = false,
+    packet?: InkPacket,
   ): { halo: THREE.Mesh | null; casing: THREE.Mesh | null; core: THREE.Mesh; beadKs: THREE.IUniform<number>[] } | null {
     const shape = { pts, head, inlineDirection: true, width: ink.width, minCss: ink.minCss, maxCss: ink.maxCss, headCap: ink.headCap, screen: ink.screen }
     const coreGeo = buildInkGeometry({ ...shape, casing: 0, casingMinCss: 0, dash, bead })
     if (!coreGeo) return null
-    const material = (css: string, opacity: number) => this.inkMaterial(css, opacity)
+    const material = (css: string, opacity: number) => this.inkMaterial(css, opacity, packet)
     let casing: THREE.Mesh | null = null
     if (ink.casing && ink.casing.opacity > 0) {
       const g = buildInkGeometry({
@@ -8282,6 +8376,7 @@ export class Scene3D {
       })
       if (g) {
         casing = new THREE.Mesh(g, material(ink.casing.css, ink.casing.opacity))
+        casing.userData.connId = connId
         casing.userData.ink = 'casing'
         casing.name = 'ink-casing'
         this.connLayer.add(casing)
@@ -8304,6 +8399,7 @@ export class Scene3D {
       if (g) {
         const hm = material(ink.select.css, ink.select.opacity)
         halo = new THREE.Mesh(g, hm)
+        halo.userData.connId = connId
         halo.userData.ink = 'halo'
         halo.name = 'ink-select-halo'
         this.connLayer.add(halo)
@@ -8325,7 +8421,7 @@ export class Scene3D {
   /** The unlit 'connInk' role patched by inkLine.patchInkMaterial: ONE
    * program for every ink mesh (lines, halos, the drag preview), colour and
    * opacity per material. */
-  private inkMaterial(css: string, opacity: number): THREE.MeshBasicMaterial {
+  private inkMaterial(css: string, opacity: number, packet?: InkPacket): THREE.MeshBasicMaterial {
     const m = this.surface('connInk', css) as THREE.MeshBasicMaterial
     m.transparent = true
     m.opacity = opacity
@@ -8335,21 +8431,23 @@ export class Scene3D {
     m.polygonOffset = true
     m.polygonOffsetFactor = -2
     m.polygonOffsetUnits = -2
-    patchInkMaterial(m, this.inkUniforms)
+    patchInkMaterial(m, this.inkUniforms, packet)
     return m
   }
 
   /** 'Point mobile' on a lit ink line: the bead its core paints
-   * (INK_FRAGMENT_COLOR) runs on the shared phase uInkPhase — this unit
-   * only advances it (2D timing: INK_PACKET.cycleMs) and reports where the
+   * (INK_FRAGMENT_COLOR) uses a phase per route for themed packets.
+   * This unit advances it and reports where the
    * bead is, for the probe. Its fade (uInkBeadK on the meshes that paint it)
    * is set per frame from the screen (updateInkBeads). */
-  private addInkBead(connId: string, geom: PathGeometry, inkPts: { x: number; y: number }[], beadKs: THREE.IUniform<number>[]): void {
+  private addInkBead(connId: string, geom: PathGeometry, inkPts: { x: number; y: number }[], beadKs: THREE.IUniform<number>[], index: number, packet?: InkPacket): void {
     let total = 0
     for (let i = 1; i < inkPts.length; i++) total += Math.hypot(inkPts[i].x - inkPts[i - 1].x, inkPts[i].y - inkPts[i - 1].y)
     const unit: FlowUnit = { kind: 'traveling-dot', geom, tick: () => {}, bead: { connId, ks: beadKs, fade: 0, clearPx: 0 } }
     unit.tick = (now) => {
-      const t = (now % INK_PACKET.cycleMs) / INK_PACKET.cycleMs
+      const motion = this.theme3d?.connectionMotion
+      const t = motion ? signalPhase(now / 1000, index, motion) : (now % INK_PACKET.cycleMs) / INK_PACKET.cycleMs
+      if (packet) packet.phase.value = t
       unit.lastT = t
       this.inkUniforms.uInkPhase.value = t
       let left = t * total
@@ -8396,9 +8494,9 @@ export class Scene3D {
     this.scene.updateMatrixWorld()
     const plates = this.connLabelScalers.filter((s) => s.plate.visible).map((s) => s.plate)
     return arrowheadProbe(this.inkView(), {
-      nodes: this.nodeGroups.values(), plates, padRadius: PAD_R,
+      nodes: this.nodeGroups.values(), plates,
       solids: this.nodeSolids(),
-      storeIds: new Set(this.data.objects.filter((o) => o.type === 'store').map((o) => o.id)),
+      padRadii: new Map(this.data.objects.filter(o => o.type === 'store').map(o => [o.id, padRadius(o)])),
       wppTarget: this.inkUniforms.uInkWppTarget.value,
     })
   }
@@ -8520,6 +8618,12 @@ export class Scene3D {
     this.labelHold = true
     const step = (budget: number) => {
       if (this.labelJob !== job || this.disposed) return
+      // Let a pending layout finish after cancellation. A drop with new
+      // positions will replace the job when it rebuilds the routes.
+      if (this.preview) {
+        this.postLabelSlice(() => step(LABEL_SLICE_MS))
+        return
+      }
       const s0 = performance.now()
       let done: boolean
       try {
@@ -8636,7 +8740,8 @@ export class Scene3D {
         // Log store (loop4-r1 legibility.labels: 5.8 / 6.0 px)
         // strict: a label already tucked partly behind it must not grow
         // further in (it would be cut by the drum on screen)
-        for (const s of tall({ x: cx - DRUM_R, y: cz - DRUM_R, w: 2 * DRUM_R, h: 2 * DRUM_R }, DRUM_H)) obstacles.push({ ...s, strict: true })
+        const radius = drumRadius(o.size)
+        for (const s of tall({ x: cx - radius, y: cz - radius, w: 2 * radius, h: 2 * radius }, DRUM_H)) obstacles.push({ ...s, strict: true })
         if (tag) obstacles.push(tag)
       } else obstacles.push(...tall({ x: r.x - 7, y: r.y - 7, w: r.w + 14, h: r.h + 14 }, this.cardDepth(o)))
     }
@@ -8705,13 +8810,9 @@ export class Scene3D {
   private defaultFramingPose(): CameraPose {
     const bounds = this.contentBounds()
     const points = this.safeAreaProvider ? this.nodeFitBoxes().flatMap((b) => b.corners) : []
-    if (points.length > 0 && this.sky) {
-      // the board floats among the clouds: show all of it, and some sky
-      const { cx, cz, X, Z, street } = this.skyBoard
-      for (const x of [-X, X]) for (const z of [-Z, Z]) points.push({ x: cx + x, y: -0.79 * street, z: cz + z })
-    }
+    // Fit the diagram itself. The scenery around the perimeter can extend
+    // underneath the panels, leaving more pixels for distant roofs.
     const vp = this.rig.getViewport()
-    if (this.sky) Object.assign(bounds, { cx: this.skyBoard.cx, cz: this.skyBoard.cz })
     let pose = this.rig.presetPoseFor(this.preset, bounds)
     if (points.length > 0 && vp.width > 1 && vp.height > 1) {
       const m = this.chromeInsets()
@@ -8762,10 +8863,9 @@ export class Scene3D {
   private resolveConnLabelVisibility(): boolean {
     const ink = !this.cableMode && this.renderProfile === 'lit' && this.arrowDebug.length > 0
     if ((!ink && !this.connLabelScalers.length) || this.labelHold) return false
-    // Seen from too far to name the buildings, a district does not name its
-    // cables either: grown to stay legible, 67 plates hid 200 shapes. The
-    // tooltip still names the cable under the pointer.
-    if (this.sky && !this.skyNamesShow()) {
+    // At a distance, suppress verbose captions but keep known protocols
+    // when the diagram is in details-on-hover mode.
+    if (this.sky && !this.data.detailsOnHover && !this.skyNamesShow()) {
       this.framedLabels = null
       return this.showConnLabels(new Map(this.connLabelScalers.map((s) => [s.connId, { state: 'hidden', text: null, spot: 0 }])))
     }
@@ -8821,7 +8921,8 @@ export class Scene3D {
       return {
         id: s.connId,
         text: s.fullText,
-        forced: forced.has(s.connId),
+        forced: forced.has(s.connId) && !this.data.detailsOnHover,
+        protocol: this.data.detailsOnHover,
         spots: spots.length,
         hullFor: (shown: string, j: number) => {
           const [a, b, c, d] = cornersAt(j)
@@ -8919,7 +9020,8 @@ export class Scene3D {
       const { pt } = s.sample(sp.t)
       const dx = Math.max(0, Math.abs(pt.x - (g.x + g.w / 2)) - g.w / 2)
       const dz = Math.max(0, Math.abs(pt.y - (g.y + g.h / 2)) - g.h / 2)
-      const detached = Math.hypot(dx, dz) > s.cableR
+      const cableY = cableYAt(cable.profile, sp.t)
+      const detached = Math.hypot(dx, dz) > s.cableR || y - cableY > s.cableR + s.h
       if (s.leader) s.leader.visible = detached
       if (detached) {
         if (!s.leader) {
@@ -8930,7 +9032,7 @@ export class Scene3D {
           s.leader = new THREE.Mesh(new THREE.CylinderGeometry(.95, .95, 1, 6), material)
           this.connLayer.add(s.leader)
         }
-        const root = new THREE.Vector3(pt.x, cableYAt(cable.profile, sp.t), pt.y)
+        const root = new THREE.Vector3(pt.x, cableY, pt.y)
         const delta = new THREE.Vector3(g.x + g.w / 2, y - 1, g.y + g.h / 2).sub(root)
         s.leader.position.copy(root).addScaledVector(delta, .5)
         s.leader.scale.y = delta.length()
@@ -8988,9 +9090,11 @@ export class Scene3D {
     width: number,
     anim: ResolvedConnectionAnimation,
     guard: { coreCss: string; rimCss: string } | null = null,
+    index = 0,
   ): void {
     const unit = buildFlowEffect(
-      { layer: this.connLayer, style: this.highlightStyle, dark: this.palette!.dark, blobTexture },
+      { layer: this.connLayer, style: this.highlightStyle, dark: this.palette!.dark, blobTexture,
+        motion: this.theme3d?.connectionMotion, index },
       geom, pts, width, anim, guard,
     )
     this.flowUnits.push(unit)
@@ -9445,6 +9549,30 @@ export class Scene3D {
     return this.raycaster.ray.intersectPlane(plane, out)
   }
 
+  private preview: ReturnType<typeof placementPreview> = null
+
+  private clearPlacementPreview(): void {
+    if (!this.preview) return
+    this.preview(null)
+    this.preview = null
+    this.stepSignals()
+    this.requestRender()
+  }
+
+  private cancelPlacementDrag(): void {
+    const p = this.pointer
+    if (p.mode !== 'dragNode' && p.mode !== 'dragGroup') return
+    this.clearPlacementPreview()
+    p.mode = 'idle'
+    p.id = null
+    p.lastPos = null
+    p.groupDrag = null
+    this.clearSmartGuides(true)
+    this.setGridDragging(false)
+    this.rig.hold(false)
+    this.canvas.style.cursor = 'default'
+  }
+
   private releaseDeck(cancel: boolean) {
     const drag = this.deckDrag
     const { id, moved } = this.pointer
@@ -9504,6 +9632,8 @@ export class Scene3D {
     on('pointerdown', (e) => {
       if (this.deckDrag) return
       this.boardTooltip.hide()
+      this.publishDetail()
+      this.cancelPlacementDrag()
       canvas.setPointerCapture(e.pointerId)
       const p = this.pointer
       p.lastX = e.clientX
@@ -9652,8 +9782,11 @@ export class Scene3D {
         // a lit edit handle (or the selected head, the target grip): glow +
         // grow — the head and the knob light together (id 1)
         const ht = hit?.target
+        this.publishDetail(ht)
         if (ht?.kind === 'decor') {
           this.boardTooltip.point(canvas, e, 'decor:' + ht.id, () => i18n.t('canvasViewChrome.camera.dragProp'))
+        } else if (this.data.detailsOnHover) {
+          this.boardTooltip.hide()
         } else if (ht?.kind === 'object' && !this.sky) {
           this.boardTooltip.point(canvas, e, 'node:' + ht.id, () => this.data.objects.find(o => o.id === ht.id)?.name)
         } else if (ht?.kind === 'connection') {
@@ -9697,6 +9830,8 @@ export class Scene3D {
         return
       }
       if (Math.abs(dx) + Math.abs(dy) > 1) p.moved = true
+      // Accumulate sub-threshold motion from the grab point on slow drags.
+      if (!p.moved && (p.mode === 'dragNode' || p.mode === 'dragGroup')) return
       p.lastX = e.clientX
       p.lastY = e.clientY
       switch (p.mode) {
@@ -9751,14 +9886,13 @@ export class Scene3D {
           const correction = movingRect ? this.updateSmartGuides(movingRect) : { dx: 0, dy: 0 }
           const pos = { x: rawPos.x + correction.dx, y: rawPos.y + correction.dy }
           p.lastPos = pos
-          if (p.mode === 'dragNode') this.callbacks.onObjectMove(p.id, pos)
-          else if (p.groupDrag) {
-            // 2D contract: members and nested stored groups ride along by the
-            // drag delta, and so does the stored group position (groupPlatform.ts)
-            const moves = groupDragMoves(p.id, p.groupDrag, pos)
-            for (const [id, at] of moves.objects) this.callbacks.onObjectMove(id, at)
-            for (const [id, at] of moves.groups) this.callbacks.onGroupMove(id, at)
-          } else this.callbacks.onGroupMove(p.id, pos)
+          this.preview ??= placementPreview(p.id, p.groupDrag, {
+            nodes: this.nodeGroups, plates: this.groupPlates, connections: this.data.connections,
+            layer: this.connLayer, labels: this.connLabelScalers, offsets: this.connLabelOffsets,
+            moveSky: (id, x, baseY, z) => this.sky?.move(id, x, baseY, z),
+          })
+          this.preview?.(pos)
+          this.requestRender()
           break
         }
         case 'connEdit': {
@@ -9877,6 +10011,7 @@ export class Scene3D {
       this.rig.hold(false)
       p.mode = 'idle'
       p.id = null
+      this.clearPlacementPreview()
       if (wasDrag && !clicked) {
         // Drop-snap to the half-grid (the 2D engine's gridSize 20 / 2 = 10):
         // the shape clips to the dot lattice exactly like the flat canvas.
@@ -9887,13 +10022,15 @@ export class Scene3D {
             x: this.smartGuideSnap.x ? v.x : Math.round(v.x / snap) * snap,
             y: this.smartGuideSnap.y ? v.y : Math.round(v.y / snap) * snap,
           })
-          if (wasNode) this.callbacks.onObjectMove(dragId, snapTo(p.lastPos))
-          else if (p.groupDrag) {
-            // 2D drag-end: everything the drag moved snaps where it landed
+          if (wasNode) {
+            this.callbacks.onPlacementsCommit?.({ objects: [{ id: dragId, position: snapTo(p.lastPos) }], groups: [] })
+          } else if (p.groupDrag) {
             const moves = groupDragMoves(dragId, p.groupDrag, p.lastPos, snapTo)
-            for (const [id, at] of moves.objects) this.callbacks.onObjectMove(id, at)
-            for (const [id, at] of moves.groups) this.callbacks.onGroupMove(id, at)
-          } else this.callbacks.onGroupMove(dragId, snapTo(p.lastPos))
+            this.callbacks.onPlacementsCommit?.({
+              objects: moves.objects.map(([id, position]) => ({ id, position })),
+              groups: moves.groups.map(([id, position]) => ({ id, position })),
+            })
+          }
         }
         this.callbacks.onDragEnd?.()
       }
@@ -9933,6 +10070,7 @@ export class Scene3D {
 
     on('lostpointercapture', (e) => {
       if (this.deckDrag?.pointer === e.pointerId) this.releaseDeck(true)
+      this.cancelPlacementDrag()
     })
 
     on('pointercancel', (e) => {
@@ -9941,14 +10079,13 @@ export class Scene3D {
         return
       }
       const p = this.pointer
-      const wasPlacementDrag = p.mode === 'dragNode' || p.mode === 'dragGroup'
+      this.cancelPlacementDrag()
       p.mode = 'idle'
       p.id = null
       p.lastPos = null
       p.groupDrag = null
       this.clearSmartGuides(true)
       this.setGridDragging(false)
-      if (wasPlacementDrag && p.moved) this.callbacks.onDragEnd?.()
       this.handleUniforms.uPressId.value = -1
       if (this.connEdit) {
         this.connEdit = null
@@ -9959,6 +10096,7 @@ export class Scene3D {
 
     on('wheel', (e) => {
       this.boardTooltip.hide()
+      this.publishDetail()
       e.preventDefault()
       // wheel dolly never sets pointer.mode — hold the showcase drift explicitly
       if (this.showcase) this.showcaseHoldUntil = performance.now() + SHOWCASE_RESUME_MS
@@ -9975,6 +10113,7 @@ export class Scene3D {
     // the pointer left the board: no connection is hovered any more
     on('pointerleave', () => {
       this.boardTooltip.hide()
+      this.publishDetail()
       this.hoverSky(null, null)
       this.setConnLabelHover(null)
       this.setHandleHover(null)

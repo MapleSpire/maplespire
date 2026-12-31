@@ -12,10 +12,12 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { defineTheme } from '../../plugins/sdk/contract'
-import { glyphFor } from '../illustration'
+import { defineTheme, type ObjectArgs } from '../../plugins/sdk/contract'
 import { box, grad, oval, paint, shadow, type Ctx } from '../ink'
+import { illustrationMotion } from '../illustration'
+import { artwork } from './artwork'
 import { c4Skin } from './light'
+import { blueprintStore } from './blueprint'
 import { buildRoundRectPath, buildCylinderPath, strokeStoreLid, storeCapRy } from '../../canvas/engine/objectBox'
 import {
   offsetPerson,
@@ -30,9 +32,8 @@ import {
  * Official "C4 Model" theme — the C4 notation colours (see `light.ts`) with
  * the element faces drawn here, because a SkinConfig cannot express them:
  *
- *  - every element is filled with a top-lit vertical gradient of its own C4
- *    colour plus a faint sheen on the upper half (a soft 3-D read, still flat
- *    enough to print);
+ *  - the illustrated editor uses blueprint plates with a double edge, with
+ *    darker systems. Plain drawing surfaces use the skin colours;
  *  - actors are the C4 Person: a round head on rounded shoulders, the head's
  *    lower rim showing through the body as a seam (head in front of body);
  *    the geometry is shared with the engine (`canvas/personShape.ts`), which
@@ -44,7 +45,7 @@ import {
  *  - groups and expanded-object frames are C4 boundaries: dashed frames over a
  *    faint wash.
  *
- * The engine still draws the icon / title / description / type badge on top.
+ * The engine draws the editable content over these silhouettes.
  */
 
 const HEX6 = /^#([0-9a-fA-F]{6})$/
@@ -72,14 +73,46 @@ const RING = 3 // selected ring width (px), sitting just outside the border
 const RING_ALPHA = 0.3
 const DASH = [7, 5] // C4 boundary dash
 
-/** A plate and its lid share the same outline, including when the API is highlighted. */
-function blueprintCard(c: Ctx, w: number, h: number, store: boolean, api: boolean, dark: boolean, fast: boolean) {
-  const face = grad(c, 0, h, api ? '#145a9f' : '#2580d2', api ? '#084688' : '#126cbb')
-  const edge = dark ? '#88d7ff' : '#074380'
-  if (!fast) shadow(c, dark ? '#00112d77' : '#06437a30', 8, 5)
-  if (store) {
+function blueprintCard(c: Ctx, args: ObjectArgs, dark: boolean) {
+  const { geom: { w, h }, type, state, fill } = args
+  const deep = type === 'system'
+  const tinted = type === 'component' || type === 'actor'
+  const face = tinted
+    ? grad(c, 0, h, shadeHex(fill, 0.08), shadeHex(fill, -0.06))
+    : grad(c, 0, h, deep ? '#145a9f' : '#2580d2', deep ? '#084688' : '#126cbb')
+  const edge = tinted ? shadeHex(fill, dark ? 0.38 : -0.38) : dark ? '#88d7ff' : '#074380'
+  if (state.external) c.setLineDash([5, 4])
+  if (!args.ctx.fastMode) shadow(c, dark ? '#00112d77' : '#06437a30', 8, 5)
+  if (type === 'actor') {
+    const person = personGeometry(0, 0, w, h)
+    const outline = (offset: number, color: string, width: number) => {
+      c.beginPath()
+      tracePersonOutline(c, offsetPerson(person, offset))
+      if (offset === 0) {
+        c.fillStyle = face
+        c.fill()
+        shadow(c)
+      }
+      c.lineWidth = width
+      c.strokeStyle = color
+      c.stroke()
+    }
+    if (state.hovered || state.selected || state.connectedToHover) {
+      outline(state.hovered ? 6 : 3, dark ? '#6ee7ff' : '#095292', 2)
+    }
+    outline(0, edge, 1.45)
+    outline(-2, '#ffffff39', 1.1)
+    const neck = personNeckArc(person)
+    if (neck) {
+      c.beginPath()
+      c.arc(person.headCx, person.headCy, person.headR, neck.a0, neck.a1)
+      c.strokeStyle = edge
+      c.stroke()
+    }
+  } else if (type === 'store') {
     const cx = w / 2
-    const lid = Math.min(14, h / 7)
+    const { cap: lid } = blueprintStore(w, h)
+    const inset = Math.min(4, lid * 0.3)
     const body = new Path2D()
     body.moveTo(0, lid)
     body.ellipse(cx, lid, cx, lid, 0, Math.PI, 2 * Math.PI)
@@ -89,15 +122,17 @@ function blueprintCard(c: Ctx, w: number, h: number, store: boolean, api: boolea
     paint(c, body, face, edge, 1.5)
     shadow(c)
     oval(c, cx, lid, cx, lid, '#62abe9', edge, 1.45)
-    oval(c, cx, lid, cx - 4, lid - 4, null, '#ffffff44', 1)
+    oval(c, cx, lid, cx - inset, lid - inset, null, '#ffffff44', 1)
   } else {
     box(c, 0, 0, w, h, 8, face, edge, 1.45)
     shadow(c)
+    c.setLineDash([])
     box(c, 2, 2, w - 4, h - 4, 6, null, '#ffffff39', 1.1)
   }
 }
 
 export const c4Theme = defineTheme({
+  connectionMotion: illustrationMotion(artwork),
   meta: { id: c4Skin.id, name: c4Skin.name, version: '1.0.0', trust: 'official' },
 
   object: {
@@ -107,18 +142,18 @@ export const c4Theme = defineTheme({
       const { geom, fill, type, state } = args
       const { x, y, w, h, cornerRadius: r } = geom
       const isStore = type === 'store'
-      if (args.ctx.illustration && !args.textBox && !state.external && (type === 'app' || isStore)) {
+      if (args.ctx.illustration && !args.textBox) {
         const dark = args.ctx.illustration === 'dark'
         cd.save()
         cd.translate(x, y)
         cd.lineJoin = cd.lineCap = 'round'
         shadow(cd)
-        if (state.hovered || state.selected || state.connectedToHover) {
+        if (type !== 'actor' && (state.hovered || state.selected || state.connectedToHover)) {
           const ink = dark ? '#6ee7ff' : '#095292'
           const d = state.hovered ? 9 : state.selected ? 6 : 3
           box(cd, -d, -d, w + 2 * d, h + 2 * d + 3, 10, ink + '33', ink, 2)
         }
-        blueprintCard(cd, w, h, isStore, glyphFor(args) === 'api', dark, args.ctx.fastMode)
+        blueprintCard(cd, args, dark)
         cd.restore()
         return
       }

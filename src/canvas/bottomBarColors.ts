@@ -21,7 +21,7 @@
 
 import type { C4Object, Tag } from '../types'
 import type { SkinConfig } from '../skins/types'
-import { orderedTechnologyUsages } from '../lib/technologyUsage'
+import { objectFacetValues, type FacetValue, type ManagedPerspective } from './facetPerspective'
 import { orderedTagIds } from '../lib/tags/assignments'
 import { orderedOwnerAssignments } from '../lib/owners'
 
@@ -31,13 +31,9 @@ const TEAM_COLORS = ['#2563EB', '#7C3AED', '#DB2777', '#DC2626', '#D97706', '#05
 
 /** Stable color for an organization team ID, including while offline when the
  * central team display record is unavailable. */
-export function resolveTeamColor(teamId: string): string {
-  let hash = 2166136261
-  for (let i = 0; i < teamId.length; i++) {
-    hash ^= teamId.charCodeAt(i)
-    hash = Math.imul(hash, 16777619)
-  }
-  return TEAM_COLORS[(hash >>> 0) % TEAM_COLORS.length]
+export function resolveTeamColor(teamId: string, skin?: SkinConfig): string {
+  const palette = skin?.bottomBar.categoryColors
+  return resolveStableFacetColor(teamId, palette?.length ? palette : TEAM_COLORS)
 }
 
 /** Brand accents for well-known technologies a skin doesn't map itself. */
@@ -55,22 +51,34 @@ export const FALLBACK_TECH_COLORS: Record<string, string> = {
 }
 
 export function resolveTechnologyColor(name: string, skin: SkinConfig): string {
-  return skin.bottomBar.technology[name] ?? FALLBACK_TECH_COLORS[name] ?? resolveStableFacetColor(name)
+  const { technology, categoryColors } = skin.bottomBar
+  if (Object.hasOwn(technology, name)) return technology[name]
+  if (categoryColors?.length) return resolveStableFacetColor(name, categoryColors)
+  return Object.hasOwn(FALLBACK_TECH_COLORS, name) ? FALLBACK_TECH_COLORS[name] : resolveStableFacetColor(name, GENERIC_FACET_COLORS)
 }
 
 export function resolveStatusColor(status: C4Object['status'], skin: SkinConfig): string {
   return skin.bottomBar.status[status]
 }
 
+/** Resolve the same resident value for a legend, marker, pin or connection. */
+export function resolveFacetColor(kind: ManagedPerspective, value: FacetValue, skin: SkinConfig): string {
+  switch (kind) {
+    case 'technology': return resolveTechnologyColor(value.label, skin)
+    case 'teams': return resolveTeamColor(value.id, skin)
+    case 'status': return resolveStatusColor(value.id as C4Object['status'], skin)
+  }
+}
+
 const GENERIC_FACET_COLORS = ['#2563EB', '#7C3AED', '#DB2777', '#D97706', '#059669', '#0891B2']
 
-function resolveStableFacetColor(value: string): string {
+function resolveStableFacetColor(value: string, colors: string[]): string {
   let hash = 2166136261
   for (let index = 0; index < value.length; index += 1) {
     hash ^= value.charCodeAt(index)
     hash = Math.imul(hash, 16777619)
   }
-  return GENERIC_FACET_COLORS[(hash >>> 0) % GENERIC_FACET_COLORS.length]
+  return colors[(hash >>> 0) % colors.length]
 }
 
 /** A tag's bar color: the tag's own color, or the skin's themed palette cycled
@@ -92,7 +100,6 @@ export function resolveObjectBottomBarColors(
   bottomTab: BottomBarTab,
   activeTagGroupId: string | null = null,
 ): string[] {
-  const bb = skin.bottomBar
   if (bottomTab === 'tags') {
     const colors: string[] = []
     for (const tagId of orderedTagIds(obj)) {
@@ -103,25 +110,19 @@ export function resolveObjectBottomBarColors(
     }
     return colors
   } else if (bottomTab === 'technology') {
-    const firstTech = orderedTechnologyUsages(obj.technologyUsages, obj.technologyUsageOrder)[0]?.snapshot.name
-    return firstTech ? [resolveTechnologyColor(firstTech, skin)] : []
+    return objectFacetValues(obj, bottomTab).map(value => resolveFacetColor(bottomTab, value, skin))
   } else if (bottomTab === 'status') {
-    if (obj.status === 'live') return [bb.status.live]
-    if (obj.status === 'draft') return [bb.status.draft]
-    if (obj.status === 'down') return [bb.status.down]
-    if (obj.status === 'unstable') return [bb.status.unstable]
-    return []
+    return Object.hasOwn(skin.bottomBar.status, obj.status) ? [resolveStatusColor(obj.status, skin)] : []
   } else if (bottomTab === 'teams') {
     return [...new Set([
       ...orderedOwnerAssignments(obj).map((owner) => owner.id),
       ...(obj.teamIds ?? []),
-    ])].map(resolveTeamColor)
+    ])].map(id => resolveTeamColor(id, skin))
   }
   return []
 }
 
-/** A group's bar segments — the DEDUPED tag colors of its members, in member
- * order (tags mode only; the other tabs draw nothing on groups). */
+/** Groups aggregate their members' tags or owners in member order. */
 export function resolveGroupBottomBarColors(
   groupObjects: C4Object[],
   tags: Tag[],
@@ -133,7 +134,7 @@ export function resolveGroupBottomBarColors(
     return [...new Set(groupObjects.flatMap((object) => [
       ...orderedOwnerAssignments(object).map((owner) => owner.id),
       ...(object.teamIds ?? []),
-    ]))].map(resolveTeamColor)
+    ]))].map(id => resolveTeamColor(id, skin))
   }
   if (bottomTab !== 'tags') return []
   const colorSet = new Set<string>()

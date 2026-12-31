@@ -18,7 +18,13 @@ import { slateSkin } from './light'
 import { slateSkinDark } from './dark'
 
 export const slateDefinition: Theme = {
-  plugin: { meta: { id: slateSkin.id, name: slateSkin.name, version: '1.0.0', trust: 'official' } },
+  plugin: {
+    meta: { id: slateSkin.id, name: slateSkin.name, version: '1.0.0', trust: 'official' },
+    connectionMotion: {
+      light: { signal: '#3b82f6', rim: '#ffffff', glow: 4, trail: true },
+      dark: { signal: '#67e8f9', rim: '#ffffff', glow: 6, trail: true },
+    },
+  },
   light: slateSkin,
   dark: slateSkinDark,
 }

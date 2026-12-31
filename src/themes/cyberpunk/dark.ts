@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../../skins/types'
+import { perspectiveBar } from '../perspectives'
 import type { ConnectionAnimationColors } from '../../skins/connectionAnimation'
 
 /** Neon City — the theme's exact neon trio (red / cyan / yellow) + a hot magenta. */
@@ -252,31 +253,10 @@ export const cyberpunkSkin: SkinConfig = {
     styleColor: '#FF003C',
     text: '#0A0A0A',
   },
-  bottomBar: {
-    height: 4,
-    cornerRadius: 0,
-    opacity: 1,
-    technology: {
-      React: '#00F0FF',
-      'Node.js': '#00FF9C',
-      'Socket.io': '#6B7280',
-      'Firebase Auth': '#FCEE0A',
-      S3: '#FF8A00',
-      PostgreSQL: '#C46BFF',
-      Redis: '#FF003C',
-      'Pub/Sub': '#00F0FF',
-      Go: '#00F0FF',
-      'Cloud Scheduler': '#FCEE0A',
-    },
-    status: {
-      live: '#00FF9C',
-      draft: '#6B7280',
-      down: '#FF003C',
-      unstable: '#FF8A00',
-    },
-    tagColorMode: 'theme',
-    tagColors: ['#FCEE0A', '#00F0FF', '#FF003C', '#00FF9C', '#C46BFF', '#FF8A00'],
-  },
+  bottomBar: perspectiveBar(
+    ['#FCEE0A', '#00F0FF', '#FF467A', '#00FF9C', '#C46BFF', '#FF8A00', '#649EFF', '#AABBDD'],
+    { span: 0.49, inset: 5, height: 6, outline: '#001325', reserveEnd: 56 }, 0,
+  ),
   connectionAnimation: CYBERPUNK_ANIM,
   renderStyle: {
     solidExternal: true, // quieter colours, not a fade: see contrast.test.ts

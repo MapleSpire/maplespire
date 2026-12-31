@@ -924,8 +924,13 @@ function smooth(e0: number, e1: number, x: number): number {
 }
 
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : `${v}`)
-const beadLinear = new THREE.Color(INK_PACKET.css)
-const vec3Of = (c: THREE.Color) => `vec3(${c.r.toFixed(5)}, ${c.g.toFixed(5)}, ${c.b.toFixed(5)})`
+/** A themed bead has its own phase, shared by the line and its halo. */
+export interface InkPacket {
+  phase: THREE.IUniform<number>
+  color: string
+  rim: string
+  trail: boolean
+}
 
 /** Declarations + the push-out, spliced over `#include <begin_vertex>`. */
 export const INK_VERTEX_DECL = /* glsl */ `
@@ -1028,6 +1033,9 @@ export const INK_FRAGMENT_DECL = /* glsl */ `
 uniform float uInkWppTarget;
 uniform float uInkPhase;
 uniform float uInkBeadK;
+uniform vec3 uBeadColor;
+uniform vec3 uBeadRim;
+uniform float uBeadTrail;
 varying float vInkArc;
 varying vec3 vInkDash;
 varying float vInkSoft;
@@ -1040,7 +1048,7 @@ export const INK_FRAGMENT_BODY = /* glsl */ `
   }
 `
 /** After `#include <color_fragment>`: the soft band's falloff and the flow
- * bead (inkPacketWeight / inkPacketFade are its CPU mirror). */
+ * bead (inkPacketWeight / inkPacketFade model the default packet). */
 export const INK_FRAGMENT_COLOR = /* glsl */ `
   diffuseColor.a *= 1.0 - smoothstep(0.0, 1.0, vInkSoft);
   if (vInkBead > 0.0 && uInkPhase >= 0.0) {
@@ -1052,11 +1060,14 @@ export const INK_FRAGMENT_COLOR = /* glsl */ `
     float bHalf = ${f(INK_PACKET.lenCss / 2)} * bw;
     float bBody = 1.0 - smoothstep(bHalf - 0.75 * bw, bHalf + 0.75 * bw, abs(bd));
     float bTail = bd < 0.0 ? clamp(1.0 + (bd + bHalf) / (${f(INK_PACKET.tailCss)} * bw), 0.0, 1.0) : 0.0;
-    float bK = max(${f(INK_PACKET.opacity)} * bBody, ${f(INK_PACKET.tailOpacity)} * bTail);
+    float bK = max(${f(INK_PACKET.opacity)} * bBody, ${f(INK_PACKET.tailOpacity)} * bTail * uBeadTrail);
     // the bead's colour inside the core only (a soft band is never tinted:
     // the bead stays the core's width) …
     float bSoft = step(0.001, vInkSoft);
-    diffuseColor.rgb = mix(diffuseColor.rgb, ${vec3Of(beadLinear)}, bK * bFade * (1.0 - bSoft));
+    // Contrast at the leading edge also when the signal shares the line's hue.
+    float rim = smoothstep(bHalf - 3.0 * bw, bHalf - bw, abs(bd));
+    vec3 bead = mix(uBeadColor, uBeadRim, rim);
+    diffuseColor.rgb = mix(diffuseColor.rgb, bead, bK * bFade * (1.0 - bSoft));
     // … and a soft band (the dark board's coral glow) brightens round it
     diffuseColor.a *= 1.0 + 0.5 * bFade * (1.0 - smoothstep(0.0, ${f(INK_PACKET.glintCss)} * bw, abs(bd))) * bSoft;
   }
@@ -1075,12 +1086,15 @@ export function inkBeadUniform(mat: THREE.Material): THREE.IUniform<number> {
 /** Patch a MeshBasicMaterial into an ink material (one program for every
  * ink material: the cache key is fixed, the uniforms shared — but the bead
  * fade, uInkBeadK, which is the material's own). */
-export function patchInkMaterial(mat: THREE.MeshBasicMaterial, uniforms: InkUniforms): void {
+export function patchInkMaterial(mat: THREE.MeshBasicMaterial, uniforms: InkUniforms, packet?: InkPacket): void {
   const beadK = inkBeadUniform(mat)
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uInkViewH = uniforms.uInkViewH
     shader.uniforms.uInkWppTarget = uniforms.uInkWppTarget
-    shader.uniforms.uInkPhase = uniforms.uInkPhase
+    shader.uniforms.uInkPhase = packet?.phase ?? uniforms.uInkPhase
+    shader.uniforms.uBeadColor = { value: new THREE.Color(packet?.color ?? INK_PACKET.css) }
+    shader.uniforms.uBeadRim = { value: new THREE.Color(packet?.rim ?? INK_PACKET.css) }
+    shader.uniforms.uBeadTrail = { value: packet?.trail === false ? 0 : 1 }
     shader.uniforms.uInkBeadK = beadK
     shader.vertexShader = shader.vertexShader
       .replace('void main() {', `${INK_VERTEX_DECL}\nvoid main() {`)
@@ -1089,5 +1103,5 @@ export function patchInkMaterial(mat: THREE.MeshBasicMaterial, uniforms: InkUnif
       .replace('void main() {', `${INK_FRAGMENT_DECL}\nvoid main() {\n${INK_FRAGMENT_BODY}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${INK_FRAGMENT_COLOR}`)
   }
-  mat.customProgramCacheKey = () => 'connInk-5'
+  mat.customProgramCacheKey = () => 'connInk-6'
 }

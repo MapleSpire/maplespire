@@ -636,11 +636,34 @@ export function* layoutConnectionLabels(input: LayoutInput) {
         }
       }
     }
-    spotLists.push(
-      candidates
-        .filter((sp, j) => j === 0 || !overlapsAny(sp.box, otherWires))
-        .map((sp) => ({ x: sp.at.x, z: sp.at.y, lift: sp.at.lift, t: sp.at.t, offset: sp.at.offset, anchor: sp.anchor })),
-    )
+    const positions = candidates
+      .filter((sp, j) => j === 0 || !overlapsAny(sp.box, otherWires))
+      .map((sp) => ({ x: sp.at.x, z: sp.at.y, lift: sp.at.lift, t: sp.at.t, offset: sp.at.offset, anchor: sp.anchor }))
+    // Short cables between tall buildings can be completely occluded in
+    // projection. Try a tethered flag above the cable only after the nearby
+    // positions fail. Bound the extra projections on large diagrams.
+    if (input.sky && input.hasCable(s.connId) && labels.length <= 64) {
+      const origin = s.placeAt(s.tPref, 0)
+      const flag = (dx: number, dz: number, rise: number) => {
+        const x = origin.x + dx, z = origin.y + dz
+        positions.push({ x, z, t: origin.t, offset: origin.offset, lift: origin.lift + rise, anchor: { x, y: z } })
+      }
+      // Prefer the gaps between buildings before rising over their roofs.
+      for (const radius of [48, 72, 96, 120]) {
+        for (let a = 0; a < 16; a++) {
+          const angle = a * Math.PI / 8
+          flag(Math.cos(angle) * radius, Math.sin(angle) * radius, 12)
+        }
+        for (const dz of [0, -32, 32]) flag(0, dz, radius)
+      }
+      for (const dx of [-108, 108]) {
+        for (const dz of [48, 72, 96, 120]) flag(dx, dz, 12)
+      }
+      for (const rise of [144, 168]) {
+        for (const dx of [0, -56, 56]) flag(dx, -64, rise)
+      }
+    }
+    spotLists.push(positions)
     yield
   }
   return { kWant, settled, moved, boxes, spotLists }

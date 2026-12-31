@@ -144,10 +144,12 @@ test.describe('3D perf gate', () => {
     expect(s.nodes).toBeGreaterThanOrEqual(NODES - 5)
 
     // ── the gates ────────────────────────────────────────────────────────────
-    // Text LOD is active and caps visible text well under the ~150 budget: at a
-    // fit-all of 200 nodes the vast majority is sub-pixel and hidden (baseline
-    // was 668 all-visible — that regression must fail this gate).
-    expect(s.visibleTexts).toBeLessThanOrEqual(150)
+    // Each shape retains its name and type. Only optional text, such as
+    // descriptions and cable captions, belongs to the overview budget.
+    const faces = await page.evaluate(() => window.__scene3d!.nodeFaces())
+    expect(faces).toHaveLength(s.nodes)
+    expect(faces.every(face => face.title?.visible && face.typeVisible)).toBe(true)
+    expect(s.visibleTexts - 2 * s.nodes).toBeLessThanOrEqual(150)
     expect(s.visibleTexts).toBeLessThan(s.texts) // LOD genuinely engaged
     // Draw calls at fit-all are far below the per-node baseline (2270 → ~1076):
     // guard the LOD win without pinning the exact per-node floor.

@@ -30,6 +30,7 @@ import {
 import type { C4Object, Tag } from '../types'
 import type { SkinConfig } from '../skins/types'
 import { seededTechnologyUsages } from '../lib/technologyUsage'
+import { builtinThemes } from '../themes/registry'
 
 const TAGS: Tag[] = [
   { tagId: 't1', value: 'core', color: '#111111', groupId: 'g', groupName: 'Test', catalogRevision: 1 },
@@ -159,6 +160,35 @@ describe('resolveObjectBottomBarColors', () => {
     expect(colors).toEqual([resolveTeamColor('team-a'), resolveTeamColor('team-b')])
     expect(resolveTeamColor('team-a')).toBe(resolveTeamColor('team-a'))
   })
+})
+
+describe('built-in perspective palettes', () => {
+  const node = obj({
+    ...assigned('t1', 't2'),
+    technologyUsages: seededTechnologyUsages('o1', ['PostgreSQL', 'Elasticsearch']),
+    ownerTeamIds: ['team-data', 'team-platform'],
+    status: 'live',
+  })
+
+  for (const theme of builtinThemes) {
+    it.each(['light', 'dark'] as const)(theme.plugin.meta.id + ' %s uses the same palette in the legend and diagram', (mode) => {
+      const skin = theme[mode]
+      const canvas = theme.canvas2d?.[mode] ?? skin
+      const bar = skin.bottomBar
+      expect(bar.indicator).toBeDefined()
+      expect(new Set(Object.values(bar.status)).size).toBe(4)
+      expect(bar.categoryColors).toContain(resolveTechnologyColor('Custom DB', skin))
+      expect(bar.categoryColors).toContain(resolveTeamColor('team-data', skin))
+      expect(resolveObjectBottomBarColors(node, TAGS, canvas, 'tags')).toEqual(bar.tagColors.slice(0, 2))
+      expect(resolveObjectBottomBarColors(node, TAGS, canvas, 'technology')).toEqual([
+        bar.technology.PostgreSQL, bar.technology.Elasticsearch,
+      ])
+      expect(resolveObjectBottomBarColors(node, TAGS, canvas, 'status')).toEqual([bar.status.live])
+      const owners = ['team-data', 'team-platform'].map(id => resolveTeamColor(id, skin))
+      expect(resolveObjectBottomBarColors(node, TAGS, canvas, 'teams')).toEqual(owners)
+      expect(resolveGroupBottomBarColors([node], TAGS, canvas, 'teams')).toEqual(owners)
+    })
+  }
 })
 
 describe('resolveGroupBottomBarColors', () => {

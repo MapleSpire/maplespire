@@ -3662,7 +3662,6 @@ const NOT_LAID_OUT: ReadonlySet<unknown> = new Set<keyof DiagramDoc>([
   'comments', 'flows', 'checkpoints', 'name', 'description', 'domainId', 'skinId', 'sceneDecor',
   'objectScopes', 'connectionHighlightStyle', 'connectionAnimationsEnabled',
 ])
-const NOT_LAID_OUT_3D: ReadonlySet<unknown> = new Set([...NOT_LAID_OUT, 'detailsOnHover'])
 
 /**
  * For work that takes seconds and then writes the open diagram: the returned
@@ -3672,8 +3671,7 @@ const NOT_LAID_OUT_3D: ReadonlySet<unknown> = new Set([...NOT_LAID_OUT, 'details
  * boot-from-server such a change waits for a quiet moment before it is projected
  * (`scheduleLiveSyncRefresh`), and a placement of ours not flushed yet hides it.
  */
-export function watchOthersEdits(space: '2d' | '3d' = '2d'): () => boolean {
-  const ignored = space === '3d' ? NOT_LAID_OUT_3D : NOT_LAID_OUT
+export function watchOthersEdits(): () => boolean {
   const handle = activeDiagramHandle
   const start = handle?.doc()
   const heads = start && getHeads(start as never)
@@ -3684,7 +3682,7 @@ export function watchOthersEdits(space: '2d' | '3d' = '2d'): () => boolean {
     if (!heads || !hasHeads(doc as never, heads)) return true
     const mine = getActorId(doc as never)
     return getChangesMetaSince(doc as never, heads).some((change) => change.actor !== mine
-      && diff(doc as never, change.deps, [change.hash]).some((patch) => !ignored.has(patch.path[0])))
+      && diff(doc as never, change.deps, [change.hash]).some((patch) => !NOT_LAID_OUT.has(patch.path[0])))
   }
 }
 

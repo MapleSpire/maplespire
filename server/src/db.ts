@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { Pool } from 'pg'
+import { ensureThemeSchema } from './db/themeSchema.js'
 import {
   databasePoolConfig,
   defaultVersionReadPoolConfig,
@@ -177,30 +178,7 @@ export async function initSchema(): Promise<void> {
         last_synced_at TIMESTAMPTZ
       )
     `)
-    // Community theme gallery. Stores untrusted theme source + the
-    // base skin config; the code is only ever executed client-side in the worker
-    // sandbox, never on the server.
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS theme_plugins (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        author TEXT NOT NULL,
-        version TEXT NOT NULL,
-        sdk_version TEXT NOT NULL,
-        code TEXT NOT NULL,
-        base_config JSONB NOT NULL,
-        price INTEGER NOT NULL DEFAULT 0,
-        installs INTEGER NOT NULL DEFAULT 0,
-        reports INTEGER NOT NULL DEFAULT 0,
-        hidden BOOLEAN NOT NULL DEFAULT false,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `)
-    // Migrate older installs that predate these columns.
-    await client.query(`ALTER TABLE theme_plugins ADD COLUMN IF NOT EXISTS price INTEGER NOT NULL DEFAULT 0`)
-    await client.query(`ALTER TABLE theme_plugins ADD COLUMN IF NOT EXISTS reports INTEGER NOT NULL DEFAULT 0`)
-    await client.query(`ALTER TABLE theme_plugins ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT false`)
+    await ensureThemeSchema(client)
     // Public read-only share links. The client materialises a self-contained JSON
     // snapshot of the diagram (or landscape) and stores it here; the server never
     // reads Automerge to serve a share, so only the explicitly-shared subset is

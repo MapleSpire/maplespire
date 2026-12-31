@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../../skins/types'
+import type { ConnectionMotion } from '../../themes/connectionMotion'
 import type { C4Type } from '../../types'
 import type { FloorSpec3D, NodeSpec3D } from '../../canvas3d/specs'
 
@@ -114,6 +115,8 @@ export interface RenderContext {
   readonly style: ResolvedRenderStyle
   /** Set only for a registered illustration on a path-capable 2D canvas. */
   readonly illustration?: 'light' | 'dark'
+  /** Unique focal object when the illustration uses a contrasting hub. */
+  readonly illustrationHub?: string | null
   worldToScreen(p: XY): XY
   screenToWorld(p: XY): XY
   /** Engine-canonical seeded PRNG (cyrb128+sfc32). Same algorithm everywhere. */
@@ -256,6 +259,8 @@ export type Seam =
 export type PublishedMetadata = Pick<ThemePlugin['meta'], 'version' | 'sdkVersion' | 'assets'>
 
 export interface ThemePlugin {
+  /** Declarative connection effects of a registered official theme. */
+  connectionMotion?: Record<'light' | 'dark', ConnectionMotion>
   /** Untrusted render source (community themes only). Executed in the worker
    *  sandbox; never evaluated on the main thread. */
   code?: string

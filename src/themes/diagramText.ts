@@ -28,37 +28,51 @@ type Lettering = {
   spacing?: number
   left?: boolean
   editing?: boolean
+  fixedSize?: boolean
+  leadingIcon?: (x: number, y: number) => void
 }
 
 /** The same fitted line supplies the inline editor with its hit area.
  * Fit a long title down to a readable size, then ellipsize by code point. */
 export function diagramText(
   c: Ctx, text: string, x: number, y: number, width: number,
-  { size, ink, family = diagramFonts.ui, weight = 600, spacing = 0, left, editing }: Lettering,
+  { size, ink, family = diagramFonts.ui, weight = 600, spacing = 0, left, editing, leadingIcon, fixedSize }: Lettering,
 ): ObjectTextRect {
   c.save()
   c.textAlign = left ? 'left' : 'center'
   c.textBaseline = 'alphabetic'
   c.fillStyle = ink
   c.letterSpacing = spacing + 'px'
+  if (leadingIcon) width = Math.max(1, width - 18)
   const font = (px: number) => weight + ' ' + px + 'px ' + family + ', Arial'
   c.font = font(size)
   const measured = c.measureText(text).width
-  if (measured > width * 1.12) {
-    size = Math.max(Math.min(size, 11), size * width / measured)
-    c.font = font(size)
-    if (c.measureText(text).width > width * 1.12) {
+  const limit = fixedSize ? width : width * 1.12
+  if (measured > limit) {
+    if (!fixedSize) {
+      size = Math.max(Math.min(size, 11), size * width / measured)
+      c.font = font(size)
+    }
+    if (c.measureText(text).width > limit) {
       const letters = Array.from(text)
+      const tail = text.startsWith('[') && text.endsWith(']') ? '…]' : '…'
       let min = 0, max = letters.length
       while (max - min > 1) {
         const mid = Math.floor((min + max) / 2)
-        if (c.measureText(letters.slice(0, mid).join('') + '…').width <= width) min = mid
+        if (c.measureText(letters.slice(0, mid).join('') + tail).width <= width) min = mid
         else max = mid
       }
-      text = letters.slice(0, min).join('') + '…'
+      text = letters.slice(0, min).join('') + tail
     }
   }
   if (!editing && text) {
+    if (leadingIcon) {
+      x += left ? 18 : 9
+      const start = left ? x : x - Math.min(width, c.measureText(text).width) / 2
+      c.save()
+      leadingIcon(start - 11, y)
+      c.restore()
+    }
     const metric = c.measureText('HÉgj')
     c.fillText(text, x, y + (metric.actualBoundingBoxAscent - metric.actualBoundingBoxDescent) * 0.5, width)
   }

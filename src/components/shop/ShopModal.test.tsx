@@ -38,7 +38,7 @@ let root: Root
 let host: HTMLDivElement
 beforeEach(async () => {
   gallery.themes = []
-  gallery.fetch.mockReset().mockImplementation(async () => Response.json({ themes: gallery.themes }))
+  gallery.fetch.mockReset().mockImplementation(async () => Response.json({ themes: gallery.themes, theme: gallery.themes[0] }))
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
@@ -65,7 +65,7 @@ describe('theme shop', () => {
 
   it.each(['2.0.0', '1.0.0'])('uses the same update decision on both cards for SDK %s', async (sdkVersion) => {
     gallery.themes = [{
-      id: ID, name: 'Neon', version: '1.1.0', sdkVersion, author: 'me',
+      id: ID, name: 'Neon', version: '1.1.0', sdkVersion, author: 'me', revision: 2, publisher: '123456abcdef',
       price: 10, code: 'v2', baseConfig: { ...defaultSkin, id: ID },
     }]
     await click('shop-tab-community')
@@ -91,7 +91,7 @@ describe('theme shop', () => {
     await click('shop-tab-collection')
     await click('shop-tab-community')
     const stale = {
-      id: ID, name: 'Neon', version: '1.1.0', sdkVersion: '1.0.0', author: 'me',
+      id: ID, name: 'Neon', version: '1.1.0', sdkVersion: '1.0.0', author: 'me', revision: 2, publisher: '123456abcdef',
       price: 0, code: 'v2', baseConfig: { ...defaultSkin, id: ID },
     }
     await act(async () => { release(Response.json({ themes: [stale] })) })
