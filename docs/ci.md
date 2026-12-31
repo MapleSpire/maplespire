@@ -12,6 +12,19 @@ does not start (`playwright.config.ts` has no `webServer`), so standing one up o
 a runner is its own piece of work — see "Not covered" below rather than assuming
 the e2e suites are gating anything.
 
+## Optional EC2 Spot runners
+
+Set the repository variable `CI_MACHINE` to `aws` only once a dedicated
+ephemeral runner controller has been installed and verified. Pushes and
+manual runs on `main` select a separate label for each workflow run,
+attempt and job. The controller independently verifies the source workflow,
+event, repository and branch before spending capacity.
+
+Pull requests, merge groups and other refs use standard GitHub-hosted
+runners. An interruption may require a new run. Clear `CI_MACHINE`,
+cancel any jobs still queued against the old labels and start a new run
+to return to GitHub-hosted runners.
+
 ## Why there are service containers
 
 Until 2026-08-08 there was no CI at all: the only workflow was a manually
