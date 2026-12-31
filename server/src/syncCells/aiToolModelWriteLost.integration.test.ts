@@ -78,7 +78,7 @@ async function listen(server: Server): Promise<number> {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms) })
 
-describe.skipIf(!TEST_DATABASE_URL)('B2-10d — a model write sent to a NON-OWNER reaches the owner and is durable (live Postgres, two cells)', () => {
+describe.skipIf(!TEST_DATABASE_URL)('a model write sent to a NON-OWNER reaches the owner and is durable (live Postgres, two cells)', () => {
   let db: IsolatedSchemaDb
   const cells = new AsyncLocalStorage<Cell>()
   const servers: Server[] = []

@@ -32,8 +32,9 @@
  *   node scripts/compat-n-1.mjs [--ref <rev>] [--force-build] [--stack-only]
  *   node scripts/compat-n-1.mjs --help
  *
- * `--ref` is passed to the build (`v0-08` by default, `pre-v0-08` is the RED
- * control). `--stack-only` starts the stack and waits for Ctrl+C instead of
+ * `--ref` defaults to the public release that preserves unknown fields.
+ * Use `before-field-preservation` for the negative control.
+ * `--stack-only` starts the stack and waits for Ctrl+C instead of
  * running the spec. The exit code is Playwright's.
  */
 
@@ -42,7 +43,7 @@ import { createWriteStream, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { DEFAULT_OUT, STAMP, buildNMinus1, parseBuildArgs } from './build-n-minus-1.mjs'
+import { DEFAULT_OUT, DEFAULT_REF, STAMP, buildNMinus1, parseBuildArgs } from './build-n-minus-1.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORTS = {
@@ -58,12 +59,13 @@ const DATABASE_URL = `postgres://maplespire:maplespire@localhost:${PORTS.pg}/map
 export const USAGE = `Usage:
   node scripts/compat-n-1.mjs [--ref <rev>] [--force-build] [--stack-only]
 
-  --ref <rev>      N-1 build: v0-08 (default), pre-v0-08 (RED control), or any rev
+  --ref <rev>      N-1 build: field-preservation (default), before-field-preservation
+                   (negative control), or any Git revision
   --force-build    rebuild .n-minus-1/ even if it already names that commit
   --stack-only     start the stack and wait for Ctrl+C; run no spec`
 
 export function parseCompatArgs(argv) {
-  const parsed = { ref: 'v0-08', forceBuild: false, stackOnly: false, help: false }
+  const parsed = { ref: DEFAULT_REF, forceBuild: false, stackOnly: false, help: false }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--help' || arg === '-h') parsed.help = true

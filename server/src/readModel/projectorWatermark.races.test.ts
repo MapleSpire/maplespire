@@ -835,7 +835,7 @@ suite('ordinary projector arrival watermark races (real PostgreSQL and Repo)', (
       // An arrival NO pass projected (a raw chunk behind the Repo's back) is
       // above the adopt certificate and after the last pass: refused, named.
       await db.pool.query(`INSERT INTO automerge_storage (key, data) VALUES ($1, $2)`,
-        [`${meta.documentId}/incremental/t-sum-2c-unprojected`, Buffer.from([1, 2, 3])])
+        [`${meta.documentId}/incremental/adopt-unprojected`, Buffer.from([1, 2, 3])])
       const refused = await getWorkspaceProjectionFreshness(db.pool, key)
       expect(refused.absenceProvable).toBe(false)
       expect(refused.arrivalRefusals?.fallback).toBe(1)
@@ -898,7 +898,7 @@ suite('ordinary projector arrival watermark races (real PostgreSQL and Repo)', (
         if (property === 'flush') return (ids?: Parameters<Repo['flush']>[0]) => {
           if (injected === 0 && ids?.includes(meta.documentId)) {
             injected += 1
-            return Promise.reject(new Error('T-SUM-2c: injected adopt-preparation failure'))
+            return Promise.reject(new Error('Injected adopt-preparation failure'))
           }
           return target.flush(ids)
         }

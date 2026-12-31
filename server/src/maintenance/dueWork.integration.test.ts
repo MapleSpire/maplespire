@@ -38,7 +38,7 @@ import {
  */
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL
 
-describe.skipIf(!TEST_DATABASE_URL)('per-workspace due work (T-24)', () => {
+describe.skipIf(!TEST_DATABASE_URL)('per-workspace due work', () => {
   let db: IsolatedSchemaDb
 
   beforeAll(async () => {

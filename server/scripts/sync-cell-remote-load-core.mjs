@@ -117,7 +117,7 @@ export function assertLanAddress(raw, label = '--bind') {
   const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text)
   const octets = match ? match.slice(1).map(Number) : null
   if (!octets || octets.some((value, index) => value > 255 || String(value) !== match[index + 1])) {
-    throw new Error(`${label} must be one IPv4 address of this machine on the LAN (e.g. 192.168.1.20), got ${JSON.stringify(text)}`)
+    throw new Error(`${label} must be one IPv4 address of this machine on the LAN, got ${JSON.stringify(text)}`)
   }
   const [a, b] = octets
   const loopback = a === 127

@@ -155,7 +155,7 @@ function rid(prefix: string): string {
   return `${prefix}_${randomBytes(6).toString('base64url')}`
 }
 
-describe.skipIf(!TEST_DATABASE_URL)('B2-10b — a bootstrap tool decided in the agent loop on the RELAY executes on the OWNER (live Postgres, two cells)', () => {
+describe.skipIf(!TEST_DATABASE_URL)('a bootstrap tool decided in the agent loop on the RELAY executes on the OWNER (live Postgres, two cells)', () => {
   let db: IsolatedSchemaDb
   let repo: Repo
   let orgId: string
@@ -771,7 +771,7 @@ describe.skipIf(!TEST_DATABASE_URL)('B2-10b — a bootstrap tool decided in the 
     expect(relayLines().filter((line) => line.tool === 'list_drafts'), 'no relay journal line for a read').toEqual([])
   }, 60_000)
 
-  it('THE SHAPE THE MUTANT REPRODUCES — the same loop on the relay WITHOUT the capability opens the scope locally and hands the model B2-5d’s 503 as a tool error', async () => {
+  it('THE SHAPE THE MUTANT REPRODUCES — the same loop on the relay WITHOUT the capability opens the scope locally and hands the model the bootstrap refusal (503) as a tool error', async () => {
     const landscape = await asOwner(() => landscapes.createLandscape(repo, 'bare loop home', orgId))
     const draft = await asOwner(() => landscapes.createDraft(repo, landscape.id, 'refused in the loop'))
     const before = bootstrapScope.bootstrapScopeSnapshot()

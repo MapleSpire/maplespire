@@ -55,10 +55,7 @@ const encodeHeadsAfter = `// ${encodeHeadsSentinel}.
 // changeAt, SyncStateTracker, SavedHeads and StorageSubsystem; the profiled
 // cost came from two of them, DocumentQuery#handleHasData via DocHandle.heads
 // and SyncStateTracker.handleSyncState on every sync send and receive.
-// Measured on the G4 fleet load, one Repo per Worker thread like one browser
-// tab: 21 % of the clients' inclusive CPU in the fan-out burst, -77 % hashing
-// and -15 % client CPU per cycle with this cache; 0.8 % of a sync cell's CPU
-// (docs/plan-cellulaire/mesures/G4-16b-encode-heads.json).
+// Reuse the encoded string when multiple peers need the same head.
 // Bounded: the map is cleared when it is full, so a process holds at most
 // ENCODED_HEAD_CACHE_LIMIT entries. Only strings are cached; anything else
 // takes the original path, and a throwing head is never stored.

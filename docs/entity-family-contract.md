@@ -138,7 +138,7 @@ stops counting a family without the declaration changing.
 
 ## Mutant record
 
-Executed 2026-11-08 on `feat/v0-10` by a script that applies one edit, runs
+Executed 2026-11-08 by a script that applies one edit, runs
 the contract test(s), restores the file byte for byte, and checks the restore.
 Proof family: `domains` wherever it is registered; a point that `domains` does
 not belong to (shard walks, projection, DiagramDoc schema) is mutated on the

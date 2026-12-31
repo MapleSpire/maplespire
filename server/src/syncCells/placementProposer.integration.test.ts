@@ -25,7 +25,7 @@ import { persistObservedPlacement, placementProposalLockKey, PlacementProposer, 
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL
 type Fixture = Awaited<ReturnType<typeof createPlacementProposerFixture>>
-describe.skipIf(!TEST_DATABASE_URL)('restricted proposer transactions in PostgreSQL (T-14d)', () => {
+describe.skipIf(!TEST_DATABASE_URL)('restricted proposer transactions in PostgreSQL', () => {
   let f: Fixture
   let databaseAdmin: Pool | undefined
   const database = 'test_proposer_' + randomUUID().replaceAll('-', '')

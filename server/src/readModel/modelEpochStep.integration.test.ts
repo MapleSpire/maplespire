@@ -156,7 +156,7 @@ const epochRows = async () => (await db.pool.query<{ epoch_no: number; state: st
   `SELECT epoch_no, state, kind FROM read_model_model_epochs WHERE landscape_id = $1 AND version_id = $2 ORDER BY epoch_no`,
   [WS.landscapeId, WS.versionId])).rows
 
-suite('the compaction pass\'s epoch step (G4-16f)', () => {
+suite('the compaction pass\'s epoch step', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'model_epoch_step')
     await ensureReadModelSchema(db.pool)

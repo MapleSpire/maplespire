@@ -1927,7 +1927,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
   // ── the arrival-watermark work: arrival certificates across the two doors ───────────────────
 
   it('the arrival-watermark work: the promotion marks the covered allow-list once, exactly; the demotion drops the certificates the ordinary plane never re-stamps', async () => {
-    const L = 'L-tsum2-marks'
+    const L = 'L-projection-marks'
     await provision(L, 'V1')
     const { report } = await promote(L, 'V1', { apply: true })
     expect(report.blockers).toEqual([])

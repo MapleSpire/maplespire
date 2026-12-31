@@ -53,7 +53,7 @@ type ObjectHead = { objects: Record<string, { id: string; name: string }>; write
 type Connection = { id: string; fromId: string; toId: string; label: string }
 type ConnectionHead = { connections: Record<string, Connection>; writeHeadVersion: number; writeBatchIds: string[] }
 
-describe.skipIf(!CONNECTION)('T-SUM-0b — a workspace entering the static plane projects its object head (Automerge → Postgres)', () => {
+describe.skipIf(!CONNECTION)('a workspace entering the static plane projects its object head (Automerge → Postgres)', () => {
   let database: IsolatedSchemaDb
   let repo: Repo
   let projector: StaticDeltaProjector

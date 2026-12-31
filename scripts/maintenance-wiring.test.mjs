@@ -48,7 +48,7 @@ const source = readFileSync(INDEX, 'utf8')
  */
 const WIRED = [
   {
-    job: 'compaction queue (T-28f)',
+    job: 'compaction queue',
     // The tick call itself, not merely the import: an import that nothing calls
     // is exactly the state this file exists to reject.
     tick: 'compactionQueue.tick()',
@@ -61,7 +61,7 @@ const WIRED = [
     // the repair of a promoted workspace's stub diagram rows. ON by
     // default, so a deployment that loses this tick silently keeps serving
     // registry stubs — and forking drafts that lose their layouts.
-    job: 'promoted-workspace DiagramDoc catch-up (T-SUM-3b)',
+    job: 'promoted-workspace DiagramDoc catch-up',
     tick: 'staticDiagramCatchUpQueue.tick()',
     scheduler: 'setInterval',
     stop: 'clearInterval(staticDiagramCatchUpTimer)',
@@ -69,7 +69,7 @@ const WIRED = [
   {
     // the static plane reaper. REPORT by default; nothing else ever
     // takes a folded static overlay segment out of the GC's static manifest.
-    job: 'static plane reaper (T-SUM-7)',
+    job: 'static plane reaper',
     tick: 'staticPlaneReaperQueue.tick()',
     scheduler: 'setInterval',
     stop: 'clearInterval(staticPlaneReaperTimer)',
@@ -85,7 +85,7 @@ const WIRED = [
   {
     // the asynchronous summary copy. ON by default: a deployment that
     // loses this tick leaves every requested copy "preparing" for ever.
-    job: 'asynchronous summary copy (T-SUM-9)',
+    job: 'asynchronous summary copy',
     tick: 'versionCopyQueue.tick()',
     scheduler: 'setInterval',
     stop: 'clearInterval(versionCopyTimer)',
@@ -197,7 +197,7 @@ test('the summary copy timer calls its tick unconditionally', () => {
 const KNOWN_UNWIRED = [
   {
     symbol: 'runFsckQueueTick',
-    owner: 'T-26 / T-27',
+    owner: 'read-only fsck queue',
   },
 ]
 

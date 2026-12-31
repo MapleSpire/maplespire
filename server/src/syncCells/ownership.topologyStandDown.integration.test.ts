@@ -284,7 +284,7 @@ describe('an earlier change reserved successor options (pure)', () => {
   })
 })
 
-describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('superseded cell stand-down (T-13g)', () => {
+describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('superseded cell stand-down', () => {
   const prefix = `test:stand-down:${randomBytes(8).toString('hex')}`
   const client = createClient({ url: TEST_REDIS_URL })
   let db: IsolatedSchemaDb
@@ -433,7 +433,7 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('superseded cell stand-do
     await db?.teardown()
   })
 
-  it('T-10h3: a real placement notification can stand down the predecessor before any manually driven pass', async () => {
+  it('a real placement notification can stand down the predecessor before any manually driven pass', async () => {
     const predecessor = await boot('cell-a', 'gen-v1', 'placed')
     const oldStore = new FencedPartitionLeaseStore(runtime(), effective('gen-v1'), 'placed')
     const oldKey = oldStore.proof(0, { token: '0', ownerValue: '' }, 1).ownerKey
@@ -483,7 +483,7 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('superseded cell stand-do
     }
   })
 
-  it.each(['shadow', 'placed'] as const)('T-10h1: a placed predecessor compares the successor mode %s with its own mode', async successorMode => {
+  it.each(['shadow', 'placed'] as const)('a placed predecessor compares the successor mode %s with its own mode', async successorMode => {
     const predecessor = await boot('cell-a', 'gen-v1', 'placed')
     // These two arms measure the manually driven stand-down predicate. The
     // separate notification arm above proves why an enabled listener could
@@ -662,7 +662,7 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('superseded cell stand-do
     expect(b.snapshot()).toMatchObject({ configuredGeneration: 'gen-v2', effectiveGeneration: 'gen-v2.ce1461953e2b8ac2', topologyGeneration: 'gen-v2.ce1461953e2b8ac2' })
     expect(b.snapshot().partitionReady).toBe(true)
     expect(b.snapshot().partitionIndex).toBe(0)
-    expect(b.owns(WORKSPACE), 'B took the workspace across generations — T-13c has regressed').toBe(false)
+    expect(b.owns(WORKSPACE), 'B took the workspace across generations').toBe(false)
 
     // A learns it was superseded and hands over. Bounded, and the bound is
     // stated at the top of this file rather than left as "eventually".

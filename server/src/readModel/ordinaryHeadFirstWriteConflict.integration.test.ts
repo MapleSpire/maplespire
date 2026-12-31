@@ -305,7 +305,7 @@ async function runScenario(order: Order, editA: Partial<Entity>, editB: Partial<
   }
 }
 
-suite('G4-16g witness — two online first writes of an EXISTING entity into a fresh head, after a real rotation', () => {
+suite('two online first writes of an EXISTING entity into a fresh head, after a real rotation', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'ordinary_head_first_write_conflict')
     await ensureReadModelSchema(db.pool)

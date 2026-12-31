@@ -190,7 +190,7 @@ const SURVEY = `
   SELECT cell_id,
          (released_at IS NOT NULL) AS released,
          (released_at IS NULL AND lease_observed_expires_at > NOW()) AS recently_acquired,
-         -- B4-6b's discriminant. FALSE when the caller has no emptiness proof to
+         -- Was the claim written after the emptiness check? FALSE without a timestamp to
          -- compare against; the report then carries the whole breakdown as null
          -- rather than folding it into a zero. (No backticks in this comment:
          -- it lives inside a template literal, where one would end the string.)

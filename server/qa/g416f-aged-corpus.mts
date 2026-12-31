@@ -308,7 +308,7 @@ function entity(id: string, revision: number): Record<string, unknown> {
     id,
     type: ENTITY_TYPES[revision % 3],
     name: `${id} r${revision} ${t.slice(0, 8)}`,
-    description: `G4-16f synthetic ${id} revision ${revision}: ${token()} ${token()} ${token()} ${token()}`,
+    description: `Synthetic ${id} revision ${revision}: ${token()} ${token()} ${token()} ${token()}`,
     technology: `tech-${t.slice(8, 16)}`,
     technologies: [{ name: `lib-${token()}` }, { name: `rt-${token()}` }],
     domainId: `dom-${t.slice(16)}`,
@@ -665,7 +665,7 @@ async function storageTotals(cell: Cell): Promise<Record<string, number>> {
 
 function writeManifest(status: string, extra: Record<string, unknown> = {}): void {
   writeFileSync(files.manifest, `${JSON.stringify({
-    measureId: 'G4-16f-aged-corpus',
+    measureId: 'ordinary-aged-corpus',
     label: LABEL,
     status,
     void: mismatches.length > 0 || anomalies.length > 0,
@@ -674,7 +674,7 @@ function writeManifest(status: string, extra: Record<string, unknown> = {}): voi
     arm: { rate: RATE, rotationsPerDay: RATES[RATE], eh: EH, creationShare: CREATION, posture: POSTURE, workingDaysPerYear: WORKING_DAYS_PER_YEAR, editFields: EDIT_FIELDS },
     // A label only: generation does not read it.
     postureNote: POSTURE === 'P1'
-      ? 'P1: one runWorkspaceCompaction per simulated day after its rotations, as the tree writes it since G4-16i (emptied segments settled and refolded); the compaction queue admission bounds are not in the path'
+      ? 'P1: one runWorkspaceCompaction per simulated day after its rotations (emptied segments settled and refolded); the compaction queue admission bounds are not in the path'
       : null,
     compression: {
       simHeadChanges: 1, freshHeadChanges, simMaxChanges: freshHeadChanges + 1, realHeadsBeforeSnapshot: REAL_HEADS,

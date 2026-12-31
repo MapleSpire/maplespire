@@ -248,9 +248,9 @@ makes this leg fail with
 The four administrative families name their workspace in their body. The merge
 names a **draft**, and the workspace it writes is that draft's **parent** — a
 `SELECT` the router performs before it can place anything. It is also the only
-family carrying `requireWriteAuthority`, and the only one B2-5a measured
-committing durably on a cell holding neither the partition nor the lease, 30 out
-of 30. A gate that exercised only `reference-integrity/repair` would pass with
+family carrying `requireWriteAuthority`. The handler must check the lease
+on the parent before committing the merge. A gate that exercised only
+`reference-integrity/repair` would pass with
 merge routing completely broken.
 
 So the leg creates a draft on the owner, POSTs the merge to the **non-owner**,
@@ -267,7 +267,7 @@ leg red, and the failure is worth quoting because it is the defence-in-depth
 working end-to-end on a two-cell stack:
 
 ```
-B2-5: the draft merge was not proxied to the parent's owner:
+Workspace routing: the draft merge was not proxied to the parent's owner:
 {"status":503,"route":null,"body":{"error":"this cell does not own <lid>/<vid>, so a write here
  would be applied by a process that does not speak for the workspace. Route it to the owner.",
  "reason":"not-owner","retryable":true,"wrote":"nothing"}}
@@ -286,7 +286,7 @@ minted moments ago is not in it yet. Real behaviour, unrelated to placement.
 
 `POST /api/landscapes/:id/drafts` and `POST /api/landscapes/:id/versions` fork
 the landscape's documents BEFORE the new version has a row — the bootstrap
-family — and B2-5d fences every such write under the lease of the landscape's
+family — and the server fences every such write under the lease of the landscape's
 **default** version (the only lease-able key: the target has no row, and a
 source named in the body may be a merged draft no cell can ever lease). A
 request landing on the cell that does not hold that lease is therefore proxied
@@ -298,26 +298,19 @@ landscape's graph, claimed. A proxied 200 whose fork had been refused on the
 owner and answered by the landing cell would read zero. The control is the same
 door on the owner, `route: owner`.
 
-What the active-active leg CANNOT see is the fence itself: on a lease-less cell
-these two doors are refused by the router before a document exists. B2-5d
-measured the fence with `server/scripts/b25a-redis-outage-bench.mjs` through
-the one door that then had no router in front, `POST /api/ai/tools/:name`
-(`create_draft`, `create_version`, `merge_draft`) — families `ai-*` and the
-`bootstrapFenceVerdict` block, on internal measurement record `B2-5d`.
-**Since task B2-10a those three tool doors are routed to the owner too** (keyed
-on the landscape default for the creations, on the draft's parent for the
-merge — `AI_TOOL_DOORS` in `workspaceRouteExtractors.ts`), so the bench's
-`ai-*` families now measure routing, not the fence, and the verdict reports
-the router's refusal as "the bootstrap mechanism refused nothing". Task B2-10c
-restores the instrument; until then the fence is proven by the DB-gated
-suites (`landscapes.claimAtCreate.integration.test.ts`) and the routing of the
-three doors by `aiToolDoorRoute.integration.test.ts`, two cells in one process
-against a real Postgres. **Since task B2-10b the same three tools decided
-INSIDE the `/api/ai/chat` and `/api/ai/run` agent loops hop to the owner
+The router rejects requests to a cell without the lease before either
+endpoint creates a document. To check the fence itself, see
+`landscapes.claimAtCreate.integration.test.ts`. The two-cell test
+`aiToolDoorRoute.integration.test.ts` checks how the direct AI calls
+`create_draft`, `create_version` and `merge_draft` reach the owner.
+The first two use the landscape default and the third uses the draft’s parent
+(see `AI_TOOL_DOORS` in `workspaceRouteExtractors.ts`).
+
+**The same three tools called inside the `/api/ai/chat` and `/api/ai/run` agent loops hop to the owner
 too** — the tool call alone, through the owner's direct door, with the caller's
 credentials; the conversation stays on the landing cell
 (`syncCells/aiToolCallRelay.ts`, proven by `aiToolLoopRelay.integration.test.ts`
-on the same two-cell fixture). **Since the default-version bench `/mcp` does the same**, for reads as
+on the same two-cell fixture). **`/mcp` does the same**, for reads as
 well as writes (`mcpToolRelay.integration.test.ts`).
 
 Only the `smoke` mode of the load gate is wired. Its `soak` (2 h minimum) and

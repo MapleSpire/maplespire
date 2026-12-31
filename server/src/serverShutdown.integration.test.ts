@@ -62,7 +62,7 @@ const TRACE_FILE = process.env.ZEROWM2_SHUTDOWN_TRACE_FILE
 type ObjectHead = { objects: Record<string, { id: string; name: string }>; writeHeadVersion: number; writeBatchIds: string[] }
 type ConnectionHead = { connections: Record<string, unknown>; writeHeadVersion: number; writeBatchIds: string[] }
 
-describe.skipIf(!CONNECTION)('T-ZEROWM-2 (2) — the shutdown order, measured (real Repo, residency, static projector, decoder, pool)', () => {
+describe.skipIf(!CONNECTION)('the shutdown order, measured (real Repo, residency, static projector, decoder, pool)', () => {
   let database: IsolatedSchemaDb
 
   beforeAll(async () => {

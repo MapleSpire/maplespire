@@ -43,7 +43,7 @@ import {
  */
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL
 
-describe.skipIf(!TEST_DATABASE_URL)('the compaction queue against Postgres (T-28f)', () => {
+describe.skipIf(!TEST_DATABASE_URL)('the compaction queue against Postgres', () => {
   let db: IsolatedSchemaDb
 
   beforeAll(async () => {

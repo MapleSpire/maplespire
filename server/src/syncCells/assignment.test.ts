@@ -41,7 +41,7 @@ describe('syncCellPartitionConfig', () => {
   })
 
   it.each(['-1', '+1', '01', '1.0', '1e0', '0x1', 'NaN', 'Infinity', '1 2', '8', '1024',
-    '1,1', '1, 1', ',1', '1,', '1,,2', '1, ,2'])('T-13d: refuses malformed reservation env %j', raw => {
+    '1,1', '1, 1', ',1', '1,', '1,,2', '1, ,2'])('refuses malformed reservation env %j', raw => {
     expect(() => syncCellPartitionConfig({
       SYNC_CELL_PARTITION_COUNT: '8', SYNC_CELL_MULTI_PARTITION: 'on', SYNC_CELL_RESERVED_PARTITIONS: raw,
     })).toThrow()
@@ -59,7 +59,7 @@ describe('syncCellPartitionConfig', () => {
     }
   })
 
-  it('T-10h1: defaults to shadow and carries an explicit placement mode without changing generation', () => {
+  it('defaults to shadow and carries an explicit placement mode without changing generation', () => {
     const absent = syncCellPartitionConfig({})
     expect(absent).toMatchObject({ placementMode: 'shadow' })
     for (const placementMode of ['shadow', 'placed']) {
@@ -71,7 +71,7 @@ describe('syncCellPartitionConfig', () => {
     }
   })
 
-  it('T-10h1: rejects every noncanonical placement-mode spelling instead of silently falling back', () => {
+  it('rejects every noncanonical placement-mode spelling instead of silently falling back', () => {
     for (const value of ['', ' ', 'SHADOW', 'PLACED', ' shadow', 'placed ', 'hash', 'off', 'true']) {
       expect(() => syncCellPartitionConfig({ SYNC_CELL_PLACEMENT_MODE: value }), JSON.stringify(value))
         .toThrow('SYNC_CELL_PLACEMENT_MODE must be shadow or placed')

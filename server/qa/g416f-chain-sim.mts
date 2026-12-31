@@ -121,8 +121,8 @@ for (const posture of withP1 ? ['P0', 'P1'] as const : ['P0'] as const) {
 const elapsedMs = Math.round(performance.now() - started)
 
 const result = {
-  measureId: 'G4-16f-chain-sim',
-  task: 'G4-16f',
+  measureId: 'ordinary-chain-sim',
+  task: 'ordinary-chain-growth',
   takenOn: new Date().toISOString(),
   hypotheses: CALIBRATION_HYPOTHESES,
   streamDecisions: STREAM_DECISIONS,
@@ -137,7 +137,7 @@ const result = {
     baseShards: BASE_SHARDS,
     workingDaysPerYear: WORKING_DAYS_PER_YEAR,
   },
-  note: 'P0 rows: compaction off (the shipped default for named landscapes). P1 rows (only with --p1) are the model of compaction on as the tree writes it since G4-16i (one compaction per day; emptied segments settled and foldable again: ChainModel.compact in g416f-model.mts), checked day by day by g416f-aged-corpus.mts --posture P1, not by this file.',
+  note: 'P0 rows: compaction off (the shipped default for named landscapes). P1 rows (only with --p1) are the model of compaction on (one compaction per day; emptied segments settled and foldable again: ChainModel.compact in g416f-model.mts), checked day by day by g416f-aged-corpus.mts --posture P1, not by this file.',
   elapsedMs,
   rows,
 }

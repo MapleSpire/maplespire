@@ -101,7 +101,7 @@ function ownership(overrides: { owns?: boolean; token?: string | null } = {}) {
   }
 }
 
-describe('B2-4 — server-created placement is known at save time', () => {
+describe('server-created placement is known at save time', () => {
   beforeEach(() => resetServerCreationPlacementForTest())
   afterEach(() => resetServerCreationPlacementForTest())
 
@@ -384,7 +384,7 @@ describe('B2-4 — server-created placement is known at save time', () => {
       delete process.env.SYNC_CELL_UNPLACED_CREATION
       expect(
         placementForFence('doc-gated'),
-        'the fence can see a server-created placement by default — this arms B2-9 early',
+        'the fence can see a server-created placement by default — this enables the fence too early',
       ).toBeNull()
       // …while the census still can. If this were null too, there would be
       // nothing to count and enforcement could never be safely enabled.

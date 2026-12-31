@@ -178,7 +178,7 @@ async function fillAndRotate(ws: Workspace, tag: string): Promise<DocHandle<ObjH
   return ws.repo.find<ObjHead>(next as AutomergeUrl)
 }
 
-suite('ordinary chain fold, the writer (G4-16b phase 4 step 3) — real storage, projector, PostgreSQL', () => {
+suite('ordinary chain fold, the writer — real storage, projector, PostgreSQL', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'ordinary_chain_fold_writer')
     await ensureReadModelSchema(db.pool)

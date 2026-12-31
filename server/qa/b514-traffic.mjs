@@ -121,7 +121,7 @@ function createPeer({ targetUrl, wsUrl, cookie, reconnect, record }) {
         record({ kind: 'outbound-blocked', ...info, ...stamp() })
         // No super.send, no queue to reopen later. An optional ws callback must
         // not mistake a deliberately blocked frame for a successful write.
-        if (callback) queueMicrotask(() => callback(new Error('B5.14 outbound is sealed')))
+        if (callback) queueMicrotask(() => callback(new Error('QA outbound is sealed')))
         return
       }
       lastAdmittedOrdinal = info.outboundOrdinal
@@ -175,7 +175,7 @@ function createPeer({ targetUrl, wsUrl, cookie, reconnect, record }) {
       const pendingOrdinals = [...sends.keys()]
       record({ kind: 'outbound-sealed', ...sealed, scope: 'application-data', lastAdmittedOrdinal, pendingOrdinals })
       outboundSealFlight = Promise.all([...sends.values()]).then(() => {
-        if (sendFailures.length) throw new Error('B5.14 outbound write did not complete successfully')
+        if (sendFailures.length) throw new Error('QA outbound write did not complete successfully')
         const drained = stamp()
         record({ kind: 'outbound-drained', ...drained, lastAdmittedOrdinal })
         return { sealed, drained, scope: 'application-data', lastAdmittedOrdinal, pendingOrdinals, qualified: true }
@@ -277,7 +277,7 @@ export function startB514Traffic(options, dependencies = {}) {
     return entry
   }
   const fail = (where, error) => {
-    fatal ??= new Error(`B5.14 traffic ${where} failed`)
+    fatal ??= new Error(`QA traffic ${where} failed`)
     emit({ kind: 'instrument-error', where, ...stamp(), error: publicError(error) })
     void stop().catch(() => {})
   }
@@ -339,8 +339,8 @@ export function startB514Traffic(options, dependencies = {}) {
 
   function suspendAcknowledgements() {
     if (ackSuspensionFlight) return ackSuspensionFlight
-    if (stopped) return Promise.reject(new Error('B5.14 traffic is already stopped'))
-    if (!ledger.ready) return Promise.reject(new Error('B5.14 traffic is not ready'))
+    if (stopped) return Promise.reject(new Error('QA traffic is already stopped'))
+    if (!ledger.ready) return Promise.reject(new Error('QA traffic is not ready'))
     acknowledgementsSuspended = true
     clearTimeout(ackTimer)
     const flights = [...pending]
@@ -378,7 +378,7 @@ export function startB514Traffic(options, dependencies = {}) {
         suspension.completed = stamp()
         suspension.error = publicError(error)
         emit({ kind: 'ack-suspension-unqualified', ...suspension.completed, error: suspension.error })
-        throw new Error('B5.14 acknowledgement suspension is unqualified', { cause: error })
+        throw new Error('QA acknowledgement suspension is unqualified', { cause: error })
       }
     })()
     void ackSuspensionFlight.catch(() => {})
@@ -388,12 +388,12 @@ export function startB514Traffic(options, dependencies = {}) {
   function sealOutbound() {
     if (outboundSealFlight) return outboundSealFlight
     if (!ackSuspensionQualified) throw new Error('Suspend and qualify acknowledgements before sealing outbound traffic')
-    if (stopped || fatal || typeof peer?.sealOutbound !== 'function') throw new Error('B5.14 outbound transport cannot be sealed')
+    if (stopped || fatal || typeof peer?.sealOutbound !== 'function') throw new Error('QA outbound transport cannot be sealed')
     // peer.sealOutbound closes its shared gate before it returns this promise.
     const flight = peer.sealOutbound()
     ledger.outboundBarrier = { qualified: false }
     outboundSealFlight = bounded(flight, shutdownTimeoutMs, 'outbound writes drain').then(result => {
-      if (stopped || fatal) throw new Error('B5.14 traffic stopped while sealing outbound')
+      if (stopped || fatal) throw new Error('QA traffic stopped while sealing outbound')
       ledger.outboundBarrier = result
       return structuredClone(result)
     }).catch(error => {
@@ -405,10 +405,10 @@ export function startB514Traffic(options, dependencies = {}) {
     return outboundSealFlight
   }
   function writeOnce() {
-    if (stopped) throw new Error('B5.14 traffic is already stopped')
-    if (!ledger.ready) throw new Error('B5.14 traffic is not ready')
+    if (stopped) throw new Error('QA traffic is already stopped')
+    if (!ledger.ready) throw new Error('QA traffic is not ready')
     if (fatal) throw fatal
-    if (writeInProgress) throw new Error('B5.14 local change is already in progress')
+    if (writeInProgress) throw new Error('QA local change is already in progress')
     if (ledger.attempts.length >= 5_000) throw new Error('traffic exceeds 5000 attempts')
     writeInProgress = true
     const seq = ledger.attempts.length + 1
@@ -507,7 +507,7 @@ export function startB514Traffic(options, dependencies = {}) {
       ackTimer = setTimeout(ackTick, ackIntervalMs)
       durationTimer = setTimeout(() => { void stop().catch(() => {}) }, durationMs)
     } catch (error) {
-      readyReject(new Error('B5.14 traffic could not become ready'))
+      readyReject(new Error('QA traffic could not become ready'))
       if (!stopped) fail('setup', error)
     }
   })()

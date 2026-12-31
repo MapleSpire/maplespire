@@ -99,13 +99,13 @@ test('database names: capacity-prefixed identifiers only', () => {
   assert.equal(runDatabaseName('S1', 12_000, 'r1-ab'), 'cap_run_s1_12000_r1_ab')
   assert.equal(generationDatabaseName('S4', 100), 'cap_gen_s4_100')
   assert.equal(isCapacityDatabase('cap_tpl_s1_1000'), true)
-  for (const foreign of ['maplespire', 'g416f_day_0', 'tsum8a', 'cap_tpl_x; DROP', 'cap_other_x', 'CAP_TPL_S1', '']) {
+  for (const foreign of ['maplespire', 'snapshot_day_0', 'other_qa', 'cap_tpl_x; DROP', 'cap_other_x', 'CAP_TPL_S1', '']) {
     assert.equal(isCapacityDatabase(foreign), false, foreign)
   }
 })
 
 test('entry cleanup drops every run copy and half-built generation, templates only on rebuild, never a foreign database', () => {
-  const existing = ['postgres', 'maplespire', 'g416f_day_0', 'cap_tpl_s1_1000', 'cap_tpl_s1_3000', 'cap_run_s1_1000_a', 'cap_gen_s1_3000', 'cap_base_server']
+  const existing = ['postgres', 'maplespire', 'snapshot_day_0', 'cap_tpl_s1_1000', 'cap_tpl_s1_3000', 'cap_run_s1_1000_a', 'cap_gen_s1_3000', 'cap_base_server']
   assert.deepEqual(entryCleanup(existing), ['cap_run_s1_1000_a', 'cap_gen_s1_3000'])
   assert.deepEqual(entryCleanup(existing, { rebuild: ['cap_tpl_s1_3000', 'maplespire'] }), ['cap_tpl_s1_3000', 'cap_run_s1_1000_a', 'cap_gen_s1_3000'])
 })

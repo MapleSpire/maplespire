@@ -15,7 +15,7 @@
 /**
  * the arrival-watermark work exit (2) — the measurement instrument, NOT a CI gate.
  *
- * Against ONE running server (the stack `scripts/e2e-summary-visibility.mjs
+ * Use a fresh, disposable database with one server (the stack `scripts/e2e-summary-visibility.mjs
  * --stack-only` stands up), as the bootstrap platform admin:
  *
  *  1. create a landscape and seed it to OBJECTS objects with the rehearsal
@@ -35,10 +35,10 @@
  *     document (the connection write head) that makes the static plane
  *     publish, then 20 s more. `absenceProvable` must stay false throughout.
  *
- * Every poll is one JSON line in OUT. The summary line is `T_SUM_2_RESULT`.
+ * Every poll is one JSON line in OUT. The summary line is `SUMMARY_ABSENCE_RESULT`.
  *
  *   cd server && SERVER=http://localhost:56002 DATABASE_URL=… \
- *     npx tsx scripts/t-sum-2-absence-measure.mjs
+ *     npx tsx scripts/summary-absence-measure.mjs
  */
 
 import { createHash } from 'node:crypto'
@@ -60,7 +60,7 @@ const EMAIL = process.env.EMAIL ?? 'paul@summary.e2e.test'
 const OBJECTS = envNumber('OBJECTS', { fallback: 12_000, minimum: 100, maximum: 200_000, integer: true })
 const HEAD_OBJECTS = 10
 const OUT = process.env.OUT ?? null
-const RUN = process.env.RUN_ID ?? `tsum2-${Date.now()}`
+const RUN = process.env.RUN_ID ?? `summary-replay-${Date.now()}`
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function record(event) {
@@ -114,20 +114,20 @@ async function seed(cookie, workspace, rootUrl) {
     const head = (await resolveLoadHandle(repo, headUrl)).handle
     const headIds = Array.from({ length: HEAD_OBJECTS }, (_, index) => `${RUN}-head-${index}`)
     head.change((document) => {
-      for (const id of headIds) objectMap(document)[id] = makeObject(id, { name: `T-SUM-2 ${id}` })
+      for (const id of headIds) objectMap(document)[id] = makeObject(id, { name: `Summary replay ${id}` })
       appendOverlayBatchId(document, `${RUN}-seed`)
     })
     const background = Array.from({ length: OBJECTS - HEAD_OBJECTS }, (_, index) => `${RUN}-bg-${index}`)
     const publication = await publishRehearsalBases({
       repo, metaHandle: meta, head, workspace, backgroundIds: background,
-      createObject: (id) => makeObject(id, { name: `T-SUM-2 ${id}` }),
+      createObject: (id) => makeObject(id, { name: `Summary replay ${id}` }),
       mint: async (count) => (await call(cookie, '/api/automerge/mint-document-ids', { ...workspace, count })).body,
       waitDurable: (documents) => waitFor('seed durable', async () => {
         const answer = (await call(cookie, `/api/automerge/durable-heads?${query(workspace)}`, { documents })).body
         return rehearsalDurableAcknowledged(documents, answer) ? answer : null
       }, 120_000),
     })
-    const witnesses = { [headIds[0]]: { name: `T-SUM-2 ${headIds[0]}` }, [background.at(-1)]: { name: `T-SUM-2 ${background.at(-1)}` } }
+    const witnesses = { [headIds[0]]: { name: `Summary replay ${headIds[0]}` }, [background.at(-1)]: { name: `Summary replay ${background.at(-1)}` } }
     return { publication: { totalObjects: publication.totalObjects, baseShards: publication.baseShards.length }, witnesses, headFrontier: rehearsalSeedFrontier(head) }
   } finally {
     await closeRehearsalSeeder(repo, adapter)
@@ -231,25 +231,25 @@ async function editHead(cookie, workspace, rootUrl, field, mutate) {
  * `projected_revision` (a static publish or acknowledgement), written by a
  * trigger on the measurement database only — the server is not modified. */
 async function installPassLog(db) {
-  await db.query(`CREATE TABLE IF NOT EXISTS t_sum_2_pass_log (
+  await db.query(`CREATE TABLE IF NOT EXISTS summary_projection_pass_log (
     document_id text, from_revision bigint, to_revision bigint, revision bigint, tx bigint, at timestamptz DEFAULT clock_timestamp())`)
-  await db.query(`CREATE OR REPLACE FUNCTION t_sum_2_pass_log_row() RETURNS trigger LANGUAGE plpgsql AS $$
+  await db.query(`CREATE OR REPLACE FUNCTION summary_projection_pass_log_row() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
       IF NEW.projected_revision IS DISTINCT FROM OLD.projected_revision THEN
-        INSERT INTO t_sum_2_pass_log (document_id, from_revision, to_revision, revision, tx)
+        INSERT INTO summary_projection_pass_log (document_id, from_revision, to_revision, revision, tx)
         VALUES (NEW.document_id, OLD.projected_revision, NEW.projected_revision, NEW.revision, txid_current());
       END IF;
       RETURN NEW;
     END $$`)
-  await db.query('DROP TRIGGER IF EXISTS t_sum_2_pass_log ON read_model_static_document_queue')
-  await db.query(`CREATE TRIGGER t_sum_2_pass_log AFTER UPDATE ON read_model_static_document_queue
-    FOR EACH ROW EXECUTE FUNCTION t_sum_2_pass_log_row()`)
+  await db.query('DROP TRIGGER IF EXISTS summary_projection_pass_log ON read_model_static_document_queue')
+  await db.query(`CREATE TRIGGER summary_projection_pass_log AFTER UPDATE ON read_model_static_document_queue
+    FOR EACH ROW EXECUTE FUNCTION summary_projection_pass_log_row()`)
 }
 
 async function passesBetween(db, documentId, since, until) {
   const { rows } = await db.query(
     `SELECT from_revision::int AS "from", to_revision::int AS "to", revision::int AS revision, at
-       FROM t_sum_2_pass_log WHERE document_id = $1 AND at > $2 AND at <= $3 ORDER BY at`, [documentId, since, until])
+       FROM summary_projection_pass_log WHERE document_id = $1 AND at > $2 AND at <= $3 ORDER BY at`, [documentId, since, until])
   return rows
 }
 
@@ -261,7 +261,7 @@ async function main() {
   const result = { run: RUN, objects: OBJECTS }
   try {
     const cookie = await login()
-    const created = await call(cookie, '/api/landscapes', { name: `T-SUM-2 ${RUN}` })
+    const created = await call(cookie, '/api/landscapes', { name: `Summary replay ${RUN}` })
     const landscape = created.body?.landscape
     if (!landscape?.id || !landscape.defaultVersionId) throw new Error(`landscape creation: ${created.status} ${JSON.stringify(created.body)}`)
     const workspace = { landscapeId: landscape.id, versionId: landscape.defaultVersionId }
@@ -301,7 +301,7 @@ async function main() {
 
     // The overlay edit, then the first fresh answer that shows it.
     const [witnessId] = Object.keys(seeded.witnesses)
-    const renamed = `T-SUM-2 renamed ${RUN}`
+    const renamed = `Summary replay renamed ${RUN}`
     const expected = { ...seeded.witnesses, [witnessId]: { name: renamed } }
     const dbNow = async () => (await db.query('SELECT clock_timestamp() AS now')).rows[0].now
     const editStartedDb = await dbNow()
@@ -330,7 +330,7 @@ async function main() {
     let stored = A.init()
     for (const row of chunks) stored = A.loadIncremental(stored, row.data)
     const before = A.getHeads(stored)
-    const probed = A.change(stored, (document) => { document.objects[witnessId].name = `T-SUM-2 raw probe ${RUN}` })
+    const probed = A.change(stored, (document) => { document.objects[witnessId].name = `Summary replay raw probe ${RUN}` })
     const bytes = A.saveSince(probed, before)
     const hash = createHash('sha256').update(bytes).digest('hex')
     await db.query('INSERT INTO automerge_storage (key, data) VALUES ($1, $2)', [`${edit.headId}/incremental/${hash}`, Buffer.from(bytes)])
@@ -341,7 +341,7 @@ async function main() {
     const connectionId = `${RUN}-probe-connection`
     const other = await editHead(cookie, workspace, rootUrl, 'editsConnectionShardUrl', (document) => {
       if (!document.connections) document.connections = {}
-      document.connections[connectionId] = { id: connectionId, fromId: witnessId, toId: Object.keys(seeded.witnesses)[1], label: 'T-SUM-2 probe' }
+      document.connections[connectionId] = { id: connectionId, fromId: witnessId, toId: Object.keys(seeded.witnesses)[1], label: 'Summary replay probe' }
       appendOverlayBatchId(document, `${RUN}-probe-connection`)
     })
     const generationAtOther = (await queueRow(db, workspace, edit.headId)).generation
@@ -360,12 +360,12 @@ async function main() {
       probeDiscriminates: result.probe.otherPublished,
     }
   } finally {
-    console.log(`T_SUM_2_RESULT ${record({ phase: 'result', ...result })}`)
+    console.log(`SUMMARY_ABSENCE_RESULT ${record({ phase: 'result', ...result })}`)
     await db.end()
   }
 }
 
 main().then(() => process.exit(0), (error) => {
-  console.error(`[t-sum-2] ${error instanceof Error ? error.stack : String(error)}`)
+  console.error(`[summary-absence] ${error instanceof Error ? error.stack : String(error)}`)
   process.exit(1)
 })

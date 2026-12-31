@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RedisRuntime } from '../runtime/redis.js'
 import { SyncCellOwnershipCoordinator, syncCellOwnershipConfig } from './ownership.js'
 
-describe('coordinator placement retry scheduling (T-10h3)', () => {
+describe('coordinator placement retry scheduling', () => {
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
   function fixture() {
     vi.useFakeTimers()

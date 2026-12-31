@@ -103,7 +103,7 @@ function requiredPath(name, fallback) {
   if (raw.trim() === '') throw new Error(`${name} is set but blank; refusing to run a measurement with nowhere to write it`)
   return raw.trim()
 }
-const OUT = requiredPath('B25C_OUT', 'reports/B2-5c-probe-runs.json')
+const OUT = requiredPath('B25C_OUT', 'reports/pool-attribution-probe-runs.json')
 
 function boundedEnvNumber(name, fallback, minimum) {
   const raw = process.env[name]
@@ -370,7 +370,7 @@ const restoreRedis = (why) => {
 }
 
 const record = {
-  measureId: 'B2-5c-probe',
+  measureId: 'pool-attribution-probe',
   label: LABEL,
   takenOn: new Date().toISOString(),
   outcome: 'incomplete — the run did not reach its own verdict',
@@ -527,7 +527,7 @@ const lockHolders = (armName) => {
 }
 
 const main = async () => {
-  log(`B2-5c pool-attribution probe — label='${LABEL}'`)
+  log(`Pool-attribution probe — label='${LABEL}'`)
 
   const picked = await pickOwningCell()
   CELL = picked.base

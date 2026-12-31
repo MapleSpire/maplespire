@@ -52,7 +52,7 @@ describe.skipIf(!CONNECTION)('QA — static baseline fallback edges', () => {
   let repo: Repo
   let projector: StaticDeltaProjector
   let serial = 0
-  let WS = { landscapeId: 'ls-tsum8qa-0', versionId: 'v1' }
+  let WS = { landscapeId: 'ls-fallback-qa-0', versionId: 'v1' }
 
   beforeAll(async () => {
     database = await createIsolatedSchemaDb(CONNECTION!, 'static_baseline_fallback_qa')
@@ -75,7 +75,7 @@ describe.skipIf(!CONNECTION)('QA — static baseline fallback edges', () => {
 
   beforeEach(async () => {
     serial += 1
-    WS = { landscapeId: `ls-tsum8qa-${serial}`, versionId: 'v1' }
+    WS = { landscapeId: `ls-fallback-qa-${serial}`, versionId: 'v1' }
     repo = new Repo({ network: [] })
     projector = new StaticDeltaProjector(repo, database.pool)
     await database.pool.query(

@@ -73,7 +73,7 @@ up() {
   files=$shipped,$root/e2e/two-cells/compose.override.yml,$images
   if [ "$3" = two ]; then
     # Cells and routers must agree on all three values. Written here, not committed: a
-    # committed deployment never asks for `placed` (scripts/deployment-placement.mjs, T-10h1).
+    # committed deployment never asks for `placed` (scripts/deployment-placement.mjs).
     slots=$OUT/$1-two-slots.yml
     {
       echo 'services:'

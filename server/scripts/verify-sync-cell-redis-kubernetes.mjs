@@ -48,7 +48,7 @@ const result = { schema: 'b516b-kubernetes-redis-gate/v1', runId, platform: 'kub
   startedAt: new Date().toISOString(), complete: false, phase: 'admission', controls: {},
   parameters: { holdFromConfirmedAbsenceMs: 45000, observerDurationMs: 180000, restorationOwnedBy: 'fault-engine-finally',
     qualification: 'Observed transitions and durations under D55; not a G4 capacity run.',
-    sourceProtocol: 'B5.16b / D55, explicit single-cell Kubernetes adaptation of verify:sync-redis-failover' },
+    sourceProtocol: 'Single-cell Kubernetes adaptation of verify:sync-redis-failover' },
   limitations: ['One Windows machine, two Docker Desktop nodes, one backend replica. No cloud or host-failure qualification.',
     'Original author close code observed on its one non-reconnecting transport; reason is unavailable in the reused helper.',
     'Offline edits are sealed before injection; this arm does not prove transactional refusal of writes already delivered.',
@@ -150,7 +150,7 @@ try {
   result.controls.anonymousUpgrade = await getJson(lab.serviceOrigin, wsRoute, { ca: lab.ca, upgrade: true })
   assert.equal(result.controls.anonymousUpgrade.status, 401, 'ANONYMOUS_UPGRADE_NOT_401')
   const created = await getJson(lab.serviceOrigin, '/api/ai/tools/create_model_object', { cookie: lab.cookie, ca: lab.ca, method: 'POST',
-    body: { ...lab.workspace, input: { type: 'system', name: 'B5.16b ' + runId } } })
+    body: { ...lab.workspace, input: { type: 'system', name: 'Redis failover ' + runId } } })
   assert.equal(created.status, 200, 'HEALTHY_CREATE_FAILED')
   assert.ok(created.body?.result?.created?.id, 'HEALTHY_CREATE_ID_MISSING')
   manualMutation = { id: created.body.result.created.id, healthy: runId + ':healthy', outage: runId + ':outage' }

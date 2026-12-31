@@ -238,7 +238,7 @@ async function scenario(delaysMs: readonly number[]) {
   return { ws, real, wiring, events, warnings, pass, anotherPass, detachedGauge, teardown, ...saturating }
 }
 
-suite('a compaction re-attach refused a storage permit (G4-16f, 3-year bench) — real adapter, fleet, cold build, PostgreSQL', () => {
+suite('a compaction re-attach refused a storage permit (3-year bench) — real adapter, fleet, cold build, PostgreSQL', () => {
   let restoreRegistration: () => void = () => {}
   let quiet: Array<{ mockRestore(): void }> = []
   beforeAll(async () => {

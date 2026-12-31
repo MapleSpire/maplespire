@@ -297,7 +297,7 @@ function record(cell: Cell, facts: Record<string, unknown>): void {
 
 const CELLS: Cell[] = ['diagram-present', 'diagram-absent', 'object-present', 'object-absent']
 
-test.describe(`T-SUM-0 — écriture hors ligne pendant la promotion (${CLIENT})`, () => {
+test.describe(`écriture hors ligne pendant la promotion (${CLIENT})`, () => {
   for (const [index, cell] of CELLS.entries()) {
     test(cell, async ({ browser }) => {
       test.setTimeout(480_000)
@@ -349,14 +349,14 @@ test.describe(`T-SUM-0 — écriture hors ligne pendant la promotion (${CLIENT})
         await page.getByTestId('create-diagram-context').click({ timeout: 30_000 })
         await page.waitForURL((url) => /\/diagram\/[^/]+$/.test(url.pathname) && !url.pathname.endsWith(`/diagram/${beforeId}`), { timeout: 90_000 })
         writtenId = new URL(page.url()).pathname.match(/\/diagram\/([^/?#]+)/)![1]
-        writtenName = `T-SUM-0 offline ${CLIENT} ${cell} ${Date.now()}`
+        writtenName = `Promotion offline ${CLIENT} ${cell} ${Date.now()}`
         const nameField = page.getByTestId('diagram-name')
         await nameField.fill(writtenName)
         await nameField.press('Enter').catch(() => {})
         await nameField.blur().catch(() => {})
       } else {
         writtenId = objectId!
-        writtenName = `T-SUM-0 offline ${CLIENT} ${cell} ${Date.now()}`
+        writtenName = `Promotion offline ${CLIENT} ${cell} ${Date.now()}`
         await page.getByTestId('object-name').fill(writtenName)
         await page.getByTestId('object-name').blur()
         await expect(page.getByTestId('object-name')).toHaveValue(writtenName)
@@ -408,8 +408,8 @@ test.describe(`T-SUM-0 — écriture hors ligne pendant la promotion (${CLIENT})
       expect(
         seen,
         expected
-          ? `${CLIENT}/${cell}: the write made offline before the promotion is NOT visible to a cold user after Paul came back — a loss (carry it into T-SUM-1, then flip EXPECTED)`
-          : `${CLIENT}/${cell}: the write is now VISIBLE — the loss recorded by T-SUM-0 is gone (T-SUM-1?): flip EXPECTED and update the measurement notes above it`,
+          ? `${CLIENT}/${cell}: the write made offline before the promotion is NOT visible to a cold user after Paul came back — check replay after reconnection`
+          : `${CLIENT}/${cell}: the write is now visible — verify the recovery and update EXPECTED and its measurement notes`,
       ).toBe(expected)
     })
   }

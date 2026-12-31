@@ -48,16 +48,9 @@ export const EXCLUDED_DIRECTORIES = new Set([
   'target',
 ])
 
-// These root-relative trees are recorded evidence, not maintained source. They
-// contain exact historical copies, deliberate mutants and third-party licences.
-// Current lint rules do not describe historical copies; rewriting those copies
-// would invalidate the recorded hashes/provenance. Paths are relative to cwd,
-// the repository root used by both licence CLIs.
-// Do not exclude other directories merely because they are named "reports".
-export const EVIDENCE_ROOT_DIRECTORIES = [
-  'reports',
-  'docs/plan-cellulaire/mesures/logs',
-]
+// Preserve captured files under the repository's reports directory, including
+// third-party sources. Other directories named reports are still checked.
+export const EVIDENCE_ROOT_DIRECTORIES = ['reports']
 
 export function isEvidenceRootDirectory(relativePath) {
   return EVIDENCE_ROOT_DIRECTORIES.includes(relativePath.replace(/\\/g, '/'))

@@ -31,12 +31,8 @@
  *     on failure and on SIGINT/SIGTERM.
  *
  * Refs:
- *   --ref v0-08       (default) the merge commit of `feat/v0-08` — the OLDEST
- *                     build whose reconcile keeps fields it does not know, so
- *                     the oldest N-1 the harness can be green against
- *   --ref pre-v0-08   that merge's FIRST PARENT — the last develop commit
- *                     without the security hardening, i.e. the deleting reconcile. This is the
- *                     harness's RED control, not a supported N-1.
+ *   --ref field-preservation (default) public release with unknown-field preservation
+ *   --ref before-field-preservation     parent revision for the negative control
  *   --ref <any rev>   a tag, branch or sha
  *
  * Usage:
@@ -59,22 +55,23 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const DEFAULT_OUT = path.join(ROOT, '.n-minus-1')
 export const STAMP = 'compat-build.json'
-/** The merge whose message names this branch delimits pre/post the security hardening. */
-const V008_BRANCH = 'feat/v0-08'
+// Public PR #16 introduced schema-aware reconciliation. Its parent provides
+// the negative control that deletes unknown fields.
+export const DEFAULT_REF = 'field-preservation'
+const FIELD_PRESERVATION = '2aaf6ea7a9a58fb7f601a20e5cd6da25744725c1'
 
 export const USAGE = `Usage:
   node scripts/build-n-minus-1.mjs [--ref <rev>] [--force] [--out <dir>]
 
-  --ref v0-08       (default) the feat/v0-08 merge commit: the oldest build
-                    whose reconcile keeps unknown fields
-  --ref pre-v0-08   its first parent: the deleting reconcile (RED control)
+  --ref field-preservation         (default) keeps unknown fields
+  --ref before-field-preservation  parent revision for the negative control
   --ref <rev>       any tag, branch or sha
   --force           rebuild even if the output already names that commit
   --out <dir>       output directory (default .n-minus-1/)`
 
 /** @returns {{ ref: string, force: boolean, out: string, help: boolean } | { error: string }} */
 export function parseBuildArgs(argv) {
-  const parsed = { ref: 'v0-08', force: false, out: DEFAULT_OUT, help: false }
+  const parsed = { ref: DEFAULT_REF, force: false, out: DEFAULT_OUT, help: false }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--help' || arg === '-h') parsed.help = true
@@ -92,22 +89,10 @@ export function parseBuildArgs(argv) {
   return parsed
 }
 
-/**
- * The `feat/v0-08` merge among `git log --merges --format=%H%x09%P%x09%s`
- * lines, newest first: the first whose SUBJECT names the branch (a body that
- * merely mentions it does not count). Returns its sha and first parent.
- */
-export function pickV008Merge(logText) {
-  for (const line of logText.split(/\r?\n/)) {
-    if (!line.trim()) continue
-    const [sha, parents = '', ...subjectParts] = line.split('\t')
-    const subject = subjectParts.join('\t')
-    if (!subject.includes(V008_BRANCH)) continue
-    const [firstParent] = parents.trim().split(/\s+/)
-    if (!/^[0-9a-f]{40}$/.test(sha) || !/^[0-9a-f]{40}$/.test(firstParent ?? '')) continue
-    return { merge: sha, firstParent }
-  }
-  return null
+export function compatibilityRevision(ref) {
+  if (ref === DEFAULT_REF) return FIELD_PRESERVATION
+  if (ref === 'before-field-preservation') return FIELD_PRESERVATION + '^1'
+  return ref
 }
 
 function git(args, options = {}) {
@@ -119,12 +104,7 @@ function git(args, options = {}) {
 }
 
 export function resolveRef(ref) {
-  if (ref === 'v0-08' || ref === 'pre-v0-08') {
-    const found = pickV008Merge(git(['log', '--merges', '--format=%H%x09%P%x09%s', `--grep=${V008_BRANCH}`, 'HEAD']))
-    if (!found) throw new Error(`no merge of ${V008_BRANCH} is reachable from HEAD`)
-    return ref === 'v0-08' ? found.merge : found.firstParent
-  }
-  return git(['rev-parse', '--verify', `${ref}^{commit}`])
+  return git(['rev-parse', '--verify', '--end-of-options', `${compatibilityRevision(ref)}^{commit}`])
 }
 
 function readStamp(out) {

@@ -421,7 +421,6 @@ test('the router alerts retain their severity, windows and positive/negative fix
 })
 
 test('six alerts name the procedure an operator of the public release can open', () => {
-  // Their former targets are documents of this private repository.
   const kit = 'https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/'
   for (const [name, target] of [
     ...['NotLoaded', 'Unconfirmed', 'ListenerFlapping', 'Misses']

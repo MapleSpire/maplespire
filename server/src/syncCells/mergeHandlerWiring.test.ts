@@ -46,7 +46,7 @@ async function routeBody(marker: string): Promise<string> {
 const MERGE = "app.post('/api/landscapes/:landscapeId/drafts/:draftId/merge'"
 const REFERENCE_REPAIR = "app.post('/api/platform/reference-integrity/repair'"
 
-describe('B2-5 — the draft-merge handler still asks for its placement', () => {
+describe('the draft-merge handler still asks for its placement', () => {
   it('the slice is a real one', async () => {
     // THE VACUITY CONTROL, first. If `routeBody` returned an empty string —
     // a renamed route, a changed quote style — every `toContain` below would
@@ -131,7 +131,7 @@ describe('the draft diff asks for its placement before it reads or repairs', () 
   })
 })
 
-describe('B2-5 — the reference repair decides "apply" with the router’s predicate', () => {
+describe('the reference repair decides "apply" with the router’s predicate', () => {
   it('uses referenceIntegrityApplies, and not a second spelling of it', async () => {
     // `createWorkspaceHttpRouting` places this route only when it APPLIES. A
     // handler that decided differently would either route a report — which

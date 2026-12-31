@@ -25,7 +25,7 @@ const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL
 const workspace = { landscapeId: 'activity-land', versionId: 'activity-version' }
 const mint = () => parseAutomergeUrl(generateAutomergeUrl()).documentId
 
-describe.skipIf(!TEST_DATABASE_URL)('activity SQL and retained PostgreSQL query (T-14b)', () => {
+describe.skipIf(!TEST_DATABASE_URL)('activity SQL and retained PostgreSQL query', () => {
   let db: IsolatedSchemaDb
   let reader: pg.Pool
   const witnesses: ActivityWitness[] = []

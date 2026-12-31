@@ -57,7 +57,7 @@ const TEST_REDIS_URL = process.env.TEST_REDIS_URL
 const LANDSCAPE = 'landscape-generation'
 const WORKSPACE = { landscapeId: LANDSCAPE, versionId: 'version-a' }
 
-describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('topology generation skew (T-13c)', () => {
+describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('topology generation skew', () => {
   const prefix = `test:generation-skew:${randomBytes(8).toString('hex')}`
   const client = createClient({ url: TEST_REDIS_URL })
   let db: IsolatedSchemaDb

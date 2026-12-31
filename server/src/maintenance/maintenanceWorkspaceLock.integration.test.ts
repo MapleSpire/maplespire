@@ -62,7 +62,7 @@ const WS_B = { landscapeId: `land-b-${RUN}`, versionId: 'ver-1' }
 // version would be caught.
 const WS_A_V2 = { landscapeId: WS_A.landscapeId, versionId: 'ver-2' }
 
-describe.skipIf(!TEST_DATABASE_URL)('per-workspace maintenance lock (T-25)', () => {
+describe.skipIf(!TEST_DATABASE_URL)('per-workspace maintenance lock', () => {
   let db: IsolatedSchemaDb
   let pool: Pool
   /** A connection that is never the one running a job, so a holder count taken on

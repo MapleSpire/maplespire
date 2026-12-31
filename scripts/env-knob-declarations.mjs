@@ -22,7 +22,7 @@ export const DECLARED_OFF_BY_DEFAULT_FLAGS = [{
   file: 'server/src/syncCells/placementProposerConfig.ts',
   exportName: 'PROPOSER_FLAG',
   test: 'server/src/syncCells/placementProposer.test.ts',
-  why: 'T-14d requires explicit on plus a dedicated audited PG LOGIN; missing, blank and off open no connection.',
+  why: 'The proposer requires explicit on plus a dedicated audited PG LOGIN; missing, blank and off open no connection.',
 }, {
   knob: 'AM_ORDINARY_HEAD_ROTATION',
   file: 'server/src/readModel/ordinaryHeadRotation.ts',
@@ -33,27 +33,27 @@ export const DECLARED_OFF_BY_DEFAULT_FLAGS = [{
   // whose unset value is off (the flag) or blank (the list and thresholds).
   // The deploy-parity check enforces both halves; no shipped manifest may be here.
   benchManifests: ['infra/compose/sync-cell-failover.yml'],
-  benchWhy: 'G4-16b A/B arm: sync-cell-bench.mjs --ordinary-head-rotation sets it with an allow-list of the two preselected hot workspaces.',
+  benchWhy: 'rotation A/B arm: sync-cell-bench.mjs --ordinary-head-rotation sets it with an allow-list of the two preselected hot workspaces.',
 }, {
   knob: 'AM_ORDINARY_CHAIN_FOLD',
   file: 'server/src/readModel/ordinaryHeadRotation.ts',
   exportName: 'ORDINARY_CHAIN_FOLD_FLAG',
   test: 'server/src/readModel/ordinaryHeadRotation.test.ts',
-  why: 'G4-16b phase 4: missing, blank and off fold nothing; on folds retired ordinary heads of the rotation allow-list and is refused at boot unless AM_ORDINARY_HEAD_ROTATION=on. Turn on only once every replica runs phase 4 step 2.',
+  why: 'Missing, blank and off fold nothing; on folds retired ordinary heads of the rotation allow-list and is refused at boot unless AM_ORDINARY_HEAD_ROTATION=on. Turn on only once every replica runs the folded-chain reader.',
   benchManifests: ['infra/compose/sync-cell-failover.yml'],
-  benchWhy: 'G4-16b phase 4 run: sync-cell-bench.mjs --ordinary-chain-fold sets it on the armed cells, with --ordinary-head-rotation=on.',
+  benchWhy: 'Chain folding: sync-cell-bench.mjs --ordinary-chain-fold sets it on the armed cells, with --ordinary-head-rotation=on.',
 }, {
   knob: 'AM_MODEL_EPOCHS',
   file: 'server/src/readModel/modelEpochConfig.ts',
   exportName: 'MODEL_EPOCHS_FLAG',
   test: 'server/src/readModel/modelEpochConfig.test.ts',
-  why: 'G4-16f: missing, blank and off roll no epoch; on lets the compaction pass roll a ModelMeta and base-shard epoch once the current one is AM_MODEL_EPOCH_PERIOD_DAYS old; any other value refuses to boot, and AM_MODEL_EPOCH_RETAIN below 3 refuses whatever the flag. Forwarding and GC marking of existing epoch rows run under every value.',
+  why: 'Missing, blank and off roll no epoch; on lets the compaction pass roll a ModelMeta and base-shard epoch once the current one is AM_MODEL_EPOCH_PERIOD_DAYS old; any other value refuses to boot, and AM_MODEL_EPOCH_RETAIN below 3 refuses whatever the flag. Forwarding and GC marking of existing epoch rows run under every value.',
 }, {
   knob: 'READ_MODEL_ADOPT',
   file: 'server/src/readModel/adoptVerify.ts',
   exportName: 'READ_MODEL_ADOPT_FLAG',
   test: 'server/src/readModel/adoptVerify.test.ts',
-  why: 'G4-16f C6-1/C6-2a: missing, blank and off verify nothing; shadow runs the verify-and-adopt checks before each ordinary cold build and logs the verdict, then cold-builds anyway; on claims and attaches to the kept read model when the checks pass (a refusal cold-builds); any other value refuses to boot.',
+  why: 'Missing, blank and off verify nothing; shadow runs the verify-and-adopt checks before each ordinary cold build and logs the verdict, then cold-builds anyway; on claims and attaches to the kept read model when the checks pass (a refusal cold-builds); any other value refuses to boot.',
 }, {
   knob: 'SYNC_DIAG_CPU_PROFILE',
   file: 'server/src/diagnostics/cpuProfileCapture.ts',
@@ -132,7 +132,7 @@ export const DECLARED_BARE_ENV_PARSES = [
   { file: 'e2e/two-cells/resident-deferred-delete.spec.ts', knob: 'RC16_HOLD_MS', blank: 'safe', why: 'validated, not coerced: parsed only when it matches `^[1-9][0-9]*$`, so a blank, 0 or junk keeps the 20 000 ms literal, never a hold of zero (which would let the colleague\'s connection in before the replay and void the `unsynced` case)' },
   { file: 'server/qa/eviction-fire-drill.mjs', knob: 'EVICTION_DRILL_PORT_BASE', blank: 'safe', count: 4, why: 'validated, not coerced: `Number.isInteger(n) && n > 0 && n < 65_535` sends a blank to the `null` branch. Read through a local alias, so the regex scanner could not see it' },
   { file: 'server/scripts/b25a-redis-outage-bench.mjs', knob: '*', blank: 'safe', why: 'computed access; `boundedEnvNumber` returns the documented fallback on `undefined` or a blank BEFORE parsing, and THROWS on anything non-finite or below the per-knob minimum. Declared rather than left to the alias trick: the previous version of this file took `process.env.X` as a PARAMETER, which hid the same parse from the scanner while the hazard was identical' },
-  { file: 'server/scripts/b25c-pool-attribution-probe.mjs', knob: '*', blank: 'safe', why: 'computed access; the same `boundedEnvNumber` as the B2-5a bench above — it returns the documented fallback on `undefined` or a blank BEFORE parsing, and THROWS on anything non-finite or below the per-knob minimum. `B25C_OUT` is guarded separately by `requiredPath`, which THROWS on a blank rather than writing a fifteen-minute measurement to nowhere' },
+  { file: 'server/scripts/b25c-pool-attribution-probe.mjs', knob: '*', blank: 'safe', why: 'computed access; the same `boundedEnvNumber` as the outage bench above — it returns the documented fallback on `undefined` or a blank BEFORE parsing, and THROWS on anything non-finite or below the per-knob minimum. `B25C_OUT` is guarded separately by `requiredPath`, which THROWS on a blank rather than writing a fifteen-minute measurement to nowhere' },
   { file: 'server/scripts/b25e-pool-census.mjs', knob: '*', blank: 'safe', why: 'computed access; the same `boundedEnvNumber` as the two probes above — the documented fallback on `undefined` or a blank BEFORE parsing, and a THROW on anything non-finite or below the per-knob minimum. It is declared rather than avoided because the first version of this probe DID use a bare `Number(process.env.X ?? …)`, and this rule is what caught it — under `ci-local.mjs --static`, with the file\'s own suites green, which is the argument for running the static job before believing a branch is clean' },
   { file: 'server/scripts/b25f-pool-meter-sampler.mjs', knob: '*', blank: 'safe', why: 'computed access; the same `boundedEnvNumber` as the three probes above — the documented fallback on `undefined` or a blank BEFORE parsing, and a THROW on anything non-finite or below the per-knob minimum. It matters more here than in a one-shot probe: a blank `B25F_INTERVAL_MS` would coerce to a 0 ms interval and the sampler would spin, changing the load on the very cell it is measuring' },
   { file: 'server/scripts/diagram-fanout-gate.ts', knob: '*', blank: 'safe', why: '`positiveInt` THROWS unless `Number.isSafeInteger(value) && value > 0`' },
@@ -155,8 +155,8 @@ export const DECLARED_BARE_ENV_PARSES = [
   { file: 'server/src/automergeServer.ts', knob: 'AM_IDLE_MS', blank: 'disables', count: 2, why: 'blank gives 0, and `Number(AM_IDLE_MS) > 0` then never starts idle eviction' },
   { file: 'server/src/automergeServer.ts', knob: 'AM_STORAGE_FENCE_IDLE_TIMEOUT_MS', blank: 'disables', why: 'blank gives a 0 ms fence idle timeout' },
   { file: 'server/src/readModel/staticWorkspace.ts', knob: 'STATIC_WORKSPACE_CACHE_TTL_MS', blank: 'disables', why: '`… || 0` sends both NaN and blank to 0; query cache off' },
-  { file: 'server/src/syncCells/workspaceRoute.ts', knob: 'AM_CONCRETE_WORKSPACE_ROUTE_CACHE_MS', blank: 'disables', why: '`Math.max(0, …)` accepts 0; concrete canonical cache off (shared by Pool across HTTP, in-cell WS and AI relay since T-12b); default 30000 ms, ceiling 60000 ms' },
-  { file: 'server/src/syncCells/workspaceRoute.ts', knob: 'AM_WORKSPACE_ROUTE_BURST_CACHE_MS', blank: 'disables', why: '`Math.max(0, …)` accepts 0; current-alias canonical cache off (shared by Pool across HTTP, in-cell WS and AI relay since T-12b); default 500 ms, ceiling 5000 ms' },
+  { file: 'server/src/syncCells/workspaceRoute.ts', knob: 'AM_CONCRETE_WORKSPACE_ROUTE_CACHE_MS', blank: 'disables', why: '`Math.max(0, …)` accepts 0; concrete canonical cache off (shared by Pool across HTTP, in-cell WS and AI relay); default 30000 ms, ceiling 60000 ms' },
+  { file: 'server/src/syncCells/workspaceRoute.ts', knob: 'AM_WORKSPACE_ROUTE_BURST_CACHE_MS', blank: 'disables', why: '`Math.max(0, …)` accepts 0; current-alias canonical cache off (shared by Pool across HTTP, in-cell WS and AI relay); default 500 ms, ceiling 5000 ms' },
   // ── spins ──
   { file: 'server/src/auth/wsAuth.ts', knob: 'WS_AUTH_EPOCH_POLL_MS', blank: 'spins', why: 'blank gives `setInterval(…, 0)`' },
   { file: 'server/src/automergeServer.ts', knob: 'AM_SWEEP_MS', blank: 'spins', why: 'blank gives `setInterval(…, 0)`' },

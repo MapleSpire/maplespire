@@ -71,17 +71,15 @@ export function assertTechnicalYamlRole(file, source) {
 
 /** Discovery does not search for MODE: today's manifests all omit it. New
  * deployment files require an explicit recipe instead of falling out of scope.
- * Historical evidence is immutable input to old measurements, not deployment.
  */
 export function deploymentInventory(paths) {
-  const active = paths.filter(file => !file.startsWith('docs/plan-cellulaire/mesures/logs/'))
-  const yaml = active.filter(file => /\.ya?ml$/.test(file) && !NON_DEPLOYMENT_YAML.has(file))
-  assert.deepEqual([...yaml].sort(), [...COMPOSE_RECIPES].sort(), 'T-10h1: unclassified or missing deployment YAML')
+  const yaml = paths.filter(file => /\.ya?ml$/.test(file) && !NON_DEPLOYMENT_YAML.has(file))
+  assert.deepEqual([...yaml].sort(), [...COMPOSE_RECIPES].sort(), 'unclassified or missing deployment YAML')
   // Infrastructure-as-code sources (CDK, Terraform) are not part of this
   // repository. One that appears must ship with its own placement check
   // rather than fall silently out of scope.
-  const iac = active.filter(file => /^infra\/aws-cdk\//.test(file) || /\.tf(?:\.json)?$/.test(file))
-  assert.deepEqual(iac, [], 'T-10h1: infrastructure-as-code inventory changed; add a placement check for it')
+  const iac = paths.filter(file => /^infra\/aws-cdk\//.test(file) || /\.tf(?:\.json)?$/.test(file))
+  assert.deepEqual(iac, [], 'infrastructure-as-code inventory changed; add a placement check for it')
   return { compose: yaml.sort() }
 }
 
@@ -139,7 +137,7 @@ export function composeGateEnvironment(source = process.env, overrides = {}) {
  */
 export function resolveDeploymentCompose(file, overrides = {}, patch = null) {
   const relative = path.relative(ROOT, file).replaceAll('\\', '/')
-  assert.ok(COMPOSE_RECIPES.includes(relative), `T-10h1: no Compose recipe for ${relative}`)
+  assert.ok(COMPOSE_RECIPES.includes(relative), `no Compose recipe for ${relative}`)
   const files = OVER_SHIPPED.has(relative) ? [path.join(ROOT, COMPOSE_RECIPES[0]), file] : [file]
   const scratch = mkdtempSync(path.join(tmpdir(), 'maplespire-placement-config-'))
   const interpolationFile = path.join(scratch, 'empty.env')
@@ -180,7 +178,7 @@ export function assertCommittedPlacementPosture() {
   const inventory = trackedDeploymentInventory()
   const resolved = new Map(inventory.compose.map(file => [file, resolveDeploymentCompose(path.join(ROOT, file))]))
   for (const [file, config] of resolved) {
-    assert.deepEqual(placementFindings(config), [], `${file}: T-10h1 requires ${MODE}=shadow or absent`)
+    assert.deepEqual(placementFindings(config), [], `${file}: deployment requires ${MODE}=shadow or absent`)
   }
   assert.ok(resolved.get('infra/compose/sync-cell-failover.yml').services['sync-cell-c'], 'load profile was not resolved')
   assert.ok(resolved.get('infra/compose/sync-cell-failover.yml').services['global-gc-worker'], 'maintenance profile was not resolved')

@@ -133,7 +133,7 @@ function interceptingPool(pool: pg.Pool, before: (sql: string) => Promise<void>,
 afterEach(() => { vi.restoreAllMocks() })
 afterAll(async () => { await durableHeadsDecoder.close() })
 
-suite('compactToSnapshot (G4-16f, real PostgreSQL)', () => {
+suite('compactToSnapshot (real PostgreSQL)', () => {
   it('reduces a snapshot + incrementals to ONE snapshot; a fresh Repo loads the same document', async () => {
     const db = await database('reduce')
     try {

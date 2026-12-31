@@ -45,7 +45,7 @@ const meta = (id: string, name = `Diagram ${id}`): Meta => ({
   id, name, type: 'context', docUrl: `automerge:${id}doc`, objectIds: [], connectionIds: [], groupIds: [],
 })
 
-describe.skipIf(!CONNECTION)('T-SUM-1 — the server folds client inboxes into a bounded, rotated registry head', () => {
+describe.skipIf(!CONNECTION)('the server folds client inboxes into a bounded, rotated registry head', () => {
   let database: IsolatedSchemaDb
   let repo: Repo
   let projector: StaticDeltaProjector

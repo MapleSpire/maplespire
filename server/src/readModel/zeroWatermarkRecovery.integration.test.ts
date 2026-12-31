@@ -106,7 +106,7 @@ const isAck = (sql: string, values: unknown[] | undefined, documentId: string) =
   sql.includes('UPDATE read_model_static_document_queue') && !sql.includes('projected_revision + 1')
   && Array.isArray(values) && values[2] === documentId
 
-describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased and never abandoned (real storage, residency, StaticDeltaProjector, PostgreSQL)', () => {
+describe.skipIf(!CONNECTION)('the static recovery pass is leased and never abandoned (real storage, residency, StaticDeltaProjector, PostgreSQL)', () => {
   let database: IsolatedSchemaDb
   let repo: Repo
   let residency: AutomergeResidencyLeases

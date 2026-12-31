@@ -2488,7 +2488,7 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
           event: 'sync.cell.pass_deadline_absent',
           cellId: this.config.cellId,
           supplied: String(deadlineMs),
-          consequence: 'the pass is unbounded; N workspaces can each burn the statement ceiling in turn (task B4-3r)',
+          consequence: 'the pass is unbounded; N workspaces can each burn the statement ceiling in turn',
         }))
       }
     }

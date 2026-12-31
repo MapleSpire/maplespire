@@ -41,7 +41,7 @@ function withConfig(work) {
   finally { rmSync(directory, { recursive: true, force: true }) }
 }
 
-test('B1.1/B1.1b require SMTP and separate SNS settings before an alerting deployment', () => {
+test('require SMTP and separate SNS settings before an alerting deployment', () => {
   // Compose interpolates the alertmanager config even with the profile off, so
   // these variables are `:-` there and the fail-closed guard is init-env.mjs.
   withConfig(({ resolve }) => {
@@ -63,7 +63,7 @@ test('B1.1/B1.1b require SMTP and separate SNS settings before an alerting deplo
   assert.deepEqual(missingVariables(withoutProfile, {}), [])
 })
 
-test('B1.1 delivered configuration is accepted and routes page alerts without mailing Watchdog', () => {
+test('delivered configuration is accepted and routes page alerts without mailing Watchdog', () => {
   withConfig(({ directory, resolve }) => {
     const config = resolve({ AWS_ACCESS_KEY_ID: 'AKIAAPPLICATIONKEYXX1', AWS_SECRET_ACCESS_KEY: 'B'.repeat(40) })
     const service = config.services.alertmanager

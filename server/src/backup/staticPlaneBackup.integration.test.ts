@@ -90,7 +90,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the static plane in the backup', () => {
     source = await createTemporaryRestoreDatabase(TEST_DATABASE_URL!)
     sourcePool = guardIdleClientErrors(new Pool({ connectionString: source.url, max: 2 }), 'staticPlaneBackup:source')
     tools = TEST_CONTAINER ? new DockerPgTools(TEST_CONTAINER) : new NativePgTools()
-    directory = await mkdtemp(join(tmpdir(), 'maplespire-t-sum-4-'))
+    directory = await mkdtemp(join(tmpdir(), 'maplespire-static-backup-'))
     await sourcePool.query(`
       CREATE TABLE automerge_storage (key TEXT PRIMARY KEY, data BYTEA NOT NULL);
       CREATE TABLE automerge_document_workspace (
@@ -106,14 +106,14 @@ describe.skipIf(!TEST_DATABASE_URL)('the static plane in the backup', () => {
     await ensureReadModelSchema(sourcePool)
     // The summary workspace: its plane authority, an allow-list, a sparse
     // draft reading it one hop away, its projected rows, an overlay segment.
-    await markStaticReadModelWorkspace(sourcePool, SUMMARY, 't-sum-4-fixture', [
+    await markStaticReadModelWorkspace(sourcePool, SUMMARY, 'static-backup-fixture', [
       { documentId: 'doc-meta', kind: 'model-meta' },
       { documentId: 'doc-base-1', kind: 'object-base' },
       { documentId: 'doc-base-2', kind: 'object-base' },
       { documentId: 'doc-overlay', kind: 'object-overlay' },
       { documentId: 'doc-registry', kind: 'registry' },
     ])
-    await markStaticReadModelWorkspace(sourcePool, SUMMARY_DRAFT, 't-sum-4-fixture', [], DRAFT_BASELINE.versionId)
+    await markStaticReadModelWorkspace(sourcePool, SUMMARY_DRAFT, 'static-backup-fixture', [], DRAFT_BASELINE.versionId)
     await objects(sourcePool, DRAFT_BASELINE, 12, 'baseline')
     await objects(sourcePool, SUMMARY, 30, 'summary')
     // Rows in a second ro_* table, so "every ro_* table is hashed per
@@ -173,7 +173,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the static plane in the backup', () => {
       { name: 'source', run: async () => { await sourcePool?.end(); await source?.drop() } },
       ...targets.map((target) => ({ name: target.database, run: () => target.drop() })),
       { name: 'directory', run: () => rm(directory, { recursive: true, force: true }) },
-    ], { stepTimeoutMs: 90_000, label: 't-sum-4 teardown' })
+    ], { stepTimeoutMs: 90_000, label: 'static-backup teardown' })
   }, 240_000)
 
   /** Restore the bundle into a fresh database, running `corrupt` against the

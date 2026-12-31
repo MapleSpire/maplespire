@@ -69,7 +69,7 @@ describe.skipIf(!CONNECTION)('a late write into an ordinary-retired head on the 
   let repo: Repo
   let projector: StaticDeltaProjector
   let serial = 0
-  let WS = { landscapeId: 'ls-tsum5-0', versionId: 'v1' }
+  let WS = { landscapeId: 'ls-retired-head-0', versionId: 'v1' }
 
   beforeAll(async () => {
     database = await createIsolatedSchemaDb(CONNECTION!, 'static_ordinary_retired_head')
@@ -93,7 +93,7 @@ describe.skipIf(!CONNECTION)('a late write into an ordinary-retired head on the 
   beforeEach(async () => {
     // A workspace of its own per test: nothing to clean, nothing shared.
     serial += 1
-    WS = { landscapeId: `ls-tsum5-${serial}`, versionId: 'v1' }
+    WS = { landscapeId: `ls-retired-head-${serial}`, versionId: 'v1' }
     repo = new Repo({ network: [] })
     projector = new StaticDeltaProjector(repo, database.pool)
     await database.pool.query(

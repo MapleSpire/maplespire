@@ -72,7 +72,7 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 describe.skipIf(!CONNECTION)('a stop between a forward\'s ledger and its write', () => {
   let db: IsolatedSchemaDb
   let serial = 0
-  let WS = { landscapeId: 'ls-tsum23-0', versionId: 'v1' }
+  let WS = { landscapeId: 'ls-forward-stop-0', versionId: 'v1' }
   let lives: Life[] = []
 
   interface Life { repo: Repo; projector: StaticDeltaProjector; internal: Internal }
@@ -98,7 +98,7 @@ describe.skipIf(!CONNECTION)('a stop between a forward\'s ledger and its write',
   beforeEach(async () => {
     serial += 1
     lives = []
-    WS = { landscapeId: `ls-tsum23-${serial}`, versionId: 'v1' }
+    WS = { landscapeId: `ls-forward-stop-${serial}`, versionId: 'v1' }
     await db.pool.query(`INSERT INTO versions (landscape_id, id, root_url) VALUES ($1, $2, 'automerge:root')`, key())
     await db.pool.query(`INSERT INTO read_model_projection_state (landscape_id, version_id, write_fence)
       VALUES ($1, $2, 'lifecycle:promote:under-test')`, key())

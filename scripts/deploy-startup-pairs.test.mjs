@@ -380,7 +380,7 @@ describe('G6 — the delivered compose can start and can serve', () => {
     }
   })
 
-  describe('T-10h3: resolved router/cell placement mode parity', () => {
+  describe('resolved router/cell placement mode parity', () => {
     for (const file of [MAPLESPIRE_COMPOSE, path.join(ROOT, 'infra', 'compose', 'sync-cell-failover.yml')]) {
       it(`${path.relative(ROOT, file)}: distinguishes matching placed modes from shadow-only delivery`, () => {
         const base = resolved.get(file)

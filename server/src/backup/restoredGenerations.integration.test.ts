@@ -77,7 +77,7 @@ describe.skipIf(!TEST_DATABASE_URL)('generations across a real restore', () => {
     target = await createTemporaryRestoreDatabase(TEST_DATABASE_URL!)
     sourcePool = guardIdleClientErrors(new Pool({ connectionString: source.url, max: 2 }), 'restoredGenerations:source')
     const tools = TEST_CONTAINER ? new DockerPgTools(TEST_CONTAINER) : new NativePgTools()
-    directory = await mkdtemp(join(tmpdir(), 'maplespire-rc-40-'))
+    directory = await mkdtemp(join(tmpdir(), 'maplespire-restored-generations-'))
     await sourcePool.query(`
       CREATE TABLE automerge_storage (key TEXT PRIMARY KEY, data BYTEA NOT NULL);
       CREATE TABLE automerge_document_workspace (
@@ -91,7 +91,7 @@ describe.skipIf(!TEST_DATABASE_URL)('generations across a real restore', () => {
       );
     `)
     await ensureReadModelSchema(sourcePool)
-    await markStaticReadModelWorkspace(sourcePool, SUMMARY, 'rc-40-fixture', [{ documentId: 'doc-meta', kind: 'model-meta' }])
+    await markStaticReadModelWorkspace(sourcePool, SUMMARY, 'restored-generations-fixture', [{ documentId: 'doc-meta', kind: 'model-meta' }])
     for (const key of [ORDINARY, SUMMARY]) await advanceTo(sourcePool, key, 50)
     const bundle = join(directory, 'bundle')
     await createDatabaseBackup({
@@ -110,7 +110,7 @@ describe.skipIf(!TEST_DATABASE_URL)('generations across a real restore', () => {
       { name: 'target', run: async () => { await targetPool?.end(); await target?.drop() } },
       { name: 'source', run: async () => { await sourcePool?.end(); await source?.drop() } },
       { name: 'directory', run: () => rm(directory, { recursive: true, force: true }) },
-    ], { stepTimeoutMs: 90_000, label: 'rc-40 teardown' })
+    ], { stepTimeoutMs: 90_000, label: 'restored-generations teardown' })
   }, 240_000)
 
   it.each([['ordinary', ORDINARY], ['summary', SUMMARY]])(

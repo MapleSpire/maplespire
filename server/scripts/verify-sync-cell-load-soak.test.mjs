@@ -2630,7 +2630,7 @@ test('the gate reaches the router and the cells at SYNC_FAILOVER_HOST, loopback 
 // The verdict guard — the gate never exits 0 without a verdict.
 // ---------------------------------------------------------------------------
 
-test('B5.17: the run deadline is derived from the run\'s own bounded waits and follows the soak duration', () => {
+test('the run deadline is derived from the run\'s own bounded waits and follows the soak duration', () => {
   const smoke = parseLoadSoakConfig({}, [])
   const soak = parseLoadSoakConfig({ SYNC_LOAD_MODE: 'soak', SYNC_LOAD_USERS_PER_WORKSPACE: '25' }, [])
   assert.equal(smoke.runDeadlineMs, defaultRunDeadlineMs(smoke))
@@ -2682,7 +2682,7 @@ function guardHarness(overrides = {}) {
   return { guard, proc, logs, errors, abandoned, timers }
 }
 
-test('B5.17: the exit code is pessimistic — armed at 1, and ONLY a passed verdict makes it 0', () => {
+test('the exit code is pessimistic — armed at 1, and ONLY a passed verdict makes it 0', () => {
   const passed = guardHarness()
   passed.guard.arm()
   // MUTANT: drop `proc.exitCode = 1` from arm() and this reads undefined.
@@ -2710,7 +2710,7 @@ test('B5.17: the exit code is pessimistic — armed at 1, and ONLY a passed verd
   assert.deepEqual(rejected.logs, [])
 })
 
-test('B5.17: a drained event loop is printed with the phase, hands the stack back, and stays red', () => {
+test('a drained event loop is printed with the phase, hands the stack back, and stays red', () => {
   const h = guardHarness()
   h.guard.arm()
   h.proc.emit('beforeExit')
@@ -2726,7 +2726,7 @@ test('B5.17: a drained event loop is printed with the phase, hands the stack bac
   assert.deepEqual(h.logs, [], 'no verdict line after an abandonment')
 })
 
-test('B5.17: the ceiling fires as a printed failure with cleanup and an explicit exit, and is cleared by a verdict', () => {
+test('the ceiling fires as a printed failure with cleanup and an explicit exit, and is cleared by a verdict', () => {
   const hung = guardHarness({ deadlineMs: 5_000 })
   hung.guard.arm()
   assert.equal(hung.timers.length, 1)
@@ -2808,7 +2808,7 @@ function runGuardFixture(mode, { timeoutMs = 60_000 } = {}) {
   }
 }
 
-test('B5.17 (real process): a run whose promise never settles and whose loop drains exits 1 PROMPTLY with the reason printed — the M5 pass-3 shape, under an armed 60 s ceiling', () => {
+test('a process with a pending run exits 1 and reports the reason when the event loop drains', () => {
   const child = runGuardFixture('drain', { timeoutMs: 30_000 })
   // MUTANT: remove `proc.exitCode = 1` from arm() AND the beforeExit listener,
   // and this is the void pass: status 0, empty stderr.
@@ -2823,7 +2823,7 @@ test('B5.17 (real process): a run whose promise never settles and whose loop dra
   assert.ok(child.elapsedMs < 10_000, `the drain was reported after ${child.elapsedMs} ms, not at the ceiling`)
 })
 
-test('B5.17 (real process): a HUNG run — a handle still holds the loop — is ended by the ceiling\'s explicit exit, not by a drain', () => {
+test('real process: a HUNG run — a handle still holds the loop — is ended by the ceiling\'s explicit exit, not by a drain', () => {
   // A run that is hung has, by definition, something still holding the loop;
   // here a referenced interval stands in for it. (Without it the loop would
   // drain and end the process with the armed exit code whether or not
@@ -2839,7 +2839,7 @@ test('B5.17 (real process): a HUNG run — a handle still holds the loop — is 
   assert.ok(child.elapsedMs < 10_000, 'the ceiling ended the process, not the harness timeout')
 })
 
-test('B5.17 (real process): the verdict line decides the exit code — passed is 0, anything else is 1', () => {
+test('real process: the verdict line decides the exit code — passed is 0, anything else is 1', () => {
   const passed = runGuardFixture('passed')
   assert.equal(passed.status, 0, `stderr=${passed.stderr}`)
   assert.equal(passed.stdout.trim(), '{"outcome":"passed","fixture":true}')
@@ -2868,7 +2868,7 @@ test('B5.17 (real process): the verdict line decides the exit code — passed is
 const gateSource = readFileSync(fileURLToPath(gateUrl), 'utf8').replace(/\r\n/g, '\n')
 const loadUsersSource = readFileSync(resolve(here, '../qa/load-users.mjs'), 'utf8').replace(/\r\n/g, '\n')
 
-test('B5.17 wiring: the entry block arms the guard with the run deadline, the live phase and the abandonment cleanup, BEFORE main()', () => {
+test('wiring: the entry block arms the guard with the run deadline, the live phase and the abandonment cleanup, BEFORE main()', () => {
   const entry = gateSource.slice(gateSource.indexOf('if (import.meta.url === pathToFileURL(process.argv[1]).href)'))
   assert.match(entry, /deadlineMs: config\.runDeadlineMs,/)
   assert.match(entry, /phase: currentGatePhase,/)
@@ -2884,7 +2884,7 @@ test('B5.17 wiring: the entry block arms the guard with the run deadline, the li
   assert.equal(gateSource.includes('process.exitCode = 1\n  })\n}'), false, 'the catch-and-set-exit-code tail must not come back')
 })
 
-test('B5.17 wiring: every load-phase failure goes through attachSampledMetrics, and every repo shutdown is bounded', () => {
+test('wiring: every load-phase failure goes through attachSampledMetrics, and every repo shutdown is bounded', () => {
   assert.match(gateSource, /if \(failure\) throw attachSampledMetrics\(failure, accumulator, lastSnapshots, options\.unavailableService\?\.\(\)\)/)
   // The samples the failure carries are the ones the loop TOOK: `lastSnapshots`
   // is written on the line after each sample; without that assignment every
@@ -3039,7 +3039,7 @@ out('IMG_FAIL', imageIdentity({}, fake({ [inspect]: new Error('No such image') }
   }
 })
 
-test('B5.17 companion: a load-phase failure carries the per-cell samples the gate took during the phase', () => {
+test('a load-phase failure carries the per-cell samples the gate took during the phase', () => {
   const snapshot = (service, p99) => ({
     service,
     stats: { synchronizer: {}, transport: { eventLoopDelayMs: { p99 }, connections: { active: 50 }, syncCpu: { maxGenerateMs: 26.35 } } },
@@ -3070,7 +3070,7 @@ test('B5.17 companion: a load-phase failure carries the per-cell samples the gat
   assert.equal(attachSampledMetrics('not an error', accumulator, latest), 'not an error')
 })
 
-test('B5.17: shutdownRepo is BOUNDED — a shutdown that never settles is abandoned at the bound, a finite one is awaited, a rejecting one is swallowed', async () => {
+test('shutdownRepo is BOUNDED — a shutdown that never settles is abandoned at the bound, a finite one is awaited, a rejecting one is swallowed', async () => {
   // The wiring pin says the five sites CALL shutdownRepo; this arm says what
   // shutdownRepo does — it neither waits forever (`withDeadline` must reject)
   // nor abandons every shutdown before it starts (a bound of 0 ms).

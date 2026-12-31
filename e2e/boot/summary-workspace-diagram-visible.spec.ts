@@ -286,7 +286,7 @@ async function renameFirstObject(page: Page): Promise<RenamedObject> {
   const field = page.getByTestId('object-name')
   await expect(field, 'selecting the row opened no name field').toBeVisible({ timeout: 30_000 })
   const previousName = await field.inputValue()
-  const name = `T-SUM-0b renamed ${Date.now()}`
+  const name = `Diagram renamed ${Date.now()}`
   expect(name).not.toBe(previousName)
   const renameStartedAt = new Date().toISOString()
   await field.fill(name)

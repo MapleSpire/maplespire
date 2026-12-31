@@ -241,7 +241,7 @@ async function fillAndRotateConnections(ws: Workspace): Promise<string> {
   return docId(url)
 }
 
-suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Repo, PostgreSQL', () => {
+suite('ordinary head residency (memory) — real leases, real Repo, PostgreSQL', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'ordinary_head_residency')
     await ensureReadModelSchema(db.pool)

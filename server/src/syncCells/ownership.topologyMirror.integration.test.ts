@@ -205,7 +205,7 @@ describe.skipIf(!DB || !REDIS)('B3i durable topology mirror', () => {
     }
   })
 
-  it.each([false, true])('an absent mirror preserves genuine Redis created and B4-7c with released=%s', async released => {
+  it.each([false, true])('an absent mirror reports Redis topology creation over existing claims with released=%s', async released => {
     await seedClaims(released)
     const warnings = warningCapture()
     try {

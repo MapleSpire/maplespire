@@ -80,7 +80,7 @@ describe.skipIf(!CONNECTION || !REDIS)('from one slot to two over existing draft
     await cells.db.query('DROP FUNCTION set_versions_placement_group()')
     await cells.db.query('ALTER TABLE versions DROP COLUMN placement_group_version_id')
 
-    const landscape = (await ok(one, 'POST', '/api/landscapes', { name: 'rc-26 upgrade' })).landscape as { id: string; defaultVersionId: string }
+    const landscape = (await ok(one, 'POST', '/api/landscapes', { name: 'placement upgrade' })).landscape as { id: string; defaultVersionId: string }
     landscapeId = landscape.id
     parentId = landscape.defaultVersionId
     const merged = await newDraft(one, 'merged at one slot')

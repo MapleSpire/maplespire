@@ -173,7 +173,7 @@ test('a rename journaled before Paul\'s crash, its object deleted by Marie and i
   const pg = createRequire(path.join(process.cwd(), 'server', 'package.json'))('pg') as Pg
   const db = new pg.Client({ connectionString: DATABASE_URL })
   await db.connect()
-  const userDataDir = mkdtempSync(path.join(tmpdir(), 'maplespire-tsum2-replay-'))
+  const userDataDir = mkdtempSync(path.join(tmpdir(), 'maplespire-summary-replay-'))
   try {
     // ── 1. Paul renames X, the journal stamps it, the renderer dies ──────────
     const paulContext = await chromium.launchPersistentContext(userDataDir, { baseURL })
@@ -183,7 +183,7 @@ test('a rename journaled before Paul\'s crash, its object deleted by Marie and i
     const objects = await paul.evaluate(() => (window as ProbeWindow).__modelStore!.getState().objects.map((o) => ({ id: o.id, name: o.name })))
     expect(objects.length, 'the landing diagram must show at least ten objects').toBeGreaterThanOrEqual(10)
     const target = objects[0]
-    const renamed = `T-SUM-2 Paul ${Date.now()}`
+    const renamed = `Replay Paul ${Date.now()}`
     const startedAt = new Date()
     // The ACKNOWLEDGEMENT round is cut for this tab only (an outage of one
     // endpoint, not a crafted state): the release of a SENT intent needs a
@@ -233,7 +233,7 @@ test('a rename journaled before Paul\'s crash, its object deleted by Marie and i
     const others = marieObjects.filter((id) => id !== target.id).slice(0, 8)
     for (const [index, id] of others.entries()) {
       await marie.evaluate(({ id: objectId, name }) => (window as ProbeWindow).__modelStore!.getState().updateObject(objectId, { name }),
-        { id, name: `T-SUM-2 Marie ${index} ${Date.now()}` })
+        { id, name: `Replay Marie ${index} ${Date.now()}` })
       await marie.waitForTimeout(400)
       await syncReady(marie)
     }
@@ -299,7 +299,7 @@ test('a rename journaled before Paul\'s crash, its object deleted by Marie and i
       return body.objects?.[id]?.name ?? null
     }, { landscapeId: LANDSCAPE, versionId: VERSION, id: target.id }).catch(() => 'unread')
     observe({ step: 'after-reopen', witness, drainedAfterMs, remaining, marieSeesAfter, renamed })
-    testInfo.annotations.push({ type: 't-sum-2', description: JSON.stringify({ beforeReopen, witness, drainedAfterMs, marieSeesAfter }) })
+    testInfo.annotations.push({ type: 'summary-replay', description: JSON.stringify({ beforeReopen, witness, drainedAfterMs, marieSeesAfter }) })
     expect(drainedAfterMs, `the intent was never acknowledged in ${DRAIN_BUDGET_MS} ms (journal: ${JSON.stringify(remaining)}; witness: ${JSON.stringify(witness)})`).not.toBeNull()
     await reopenedContext.close().catch(() => undefined)
     await marieContext.close().catch(() => undefined)

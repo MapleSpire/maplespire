@@ -66,9 +66,9 @@ const concrete = (pathname: string): string => pathname.replace(/:[A-Za-z]+/g, '
  */
 type ToolClassification = 'fork-key' | 'left-key' | 'body-key'
 const AI_WRITE_TOOLS: ReadonlyArray<readonly [string, ToolClassification, string]> = [
-  ['create_draft', 'fork-key', 'B2-10a; forks the landscape default under its lease — needs-landscape-default on the body’s landscape'],
-  ['create_version', 'fork-key', 'B2-10a; same key, whatever forkFromVersionId says (a merged draft is not lease-able)'],
-  ['merge_draft', 'fork-key', 'B2-10a; writes the draft’s PARENT — needs-lookup on the body’s landscape and input.draftId'],
+  ['create_draft', 'fork-key', 'forks the landscape default under its lease — needs-landscape-default on the body’s landscape'],
+  ['create_version', 'fork-key', 'same key, whatever forkFromVersionId says (a merged draft is not lease-able)'],
+  ['merge_draft', 'fork-key', 'writes the draft’s PARENT — needs-lookup on the body’s landscape and input.draftId'],
   ['set_default_version', 'left-key', 'like PUT /default-version: placed on the version being LEFT, whose sockets the handling cell drains'],
   // The model family (writeTools, architectTools, catalogTools): every document
   // these touch is CLAIMED, so the storage fence refuses a save on a non-owner
@@ -103,7 +103,7 @@ const AI_WRITE_TOOLS: ReadonlyArray<readonly [string, ToolClassification, string
   ['remove_technology', 'body-key', 'model family (catalogTools)'],
 ]
 
-describe('B2-10a — the AI tool door, tool by tool', () => {
+describe('the AI tool door, tool by tool', () => {
   const aiToolMode = (name: string) => listAiTools().find((tool) => tool.name === name)?.mode
 const door = (name: string): string => `/api/ai/tools/${name}`
   // A body shaped like the door's, carrying every field any of the three keys
@@ -193,7 +193,7 @@ const door = (name: string): string => `/api/ai/tools/${name}`
   })
 })
 
-describe('B2-10b — which AI doors install the tool-call relay, and which must not', () => {
+describe('which AI doors install the tool-call relay, and which must not', () => {
   // A SOURCE PIN, because the difference is invisible to every route scan:
   // the same `resolveAiToolCtx` call sits in four handlers, and every one whose
   // workspace the router could not read must hand it a `relay`: the two loops
@@ -282,7 +282,7 @@ describe('B2-10b — which AI doors install the tool-call relay, and which must 
  * So the same rows are replayed against `owns() = true`, where every one of
  * them must reach the local handler instead. Both directions, same table.
  */
-describe('B2-7 — no routed row EXECUTES on a cell that does not own it', () => {
+describe('no routed row EXECUTES on a cell that does not own it', () => {
   const servers: Server[] = []
   afterEach(async () => {
     while (servers.length) {

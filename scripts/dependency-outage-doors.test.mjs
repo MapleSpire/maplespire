@@ -122,7 +122,7 @@ const DOORS = {
     {
       path: 'server/src/auth/passwordAuth.ts',
       kind: 'http',
-      why: 'Pre-existing client contract: 503 `rate_limit_unavailable` with a login-specific message. B2-5b measured that unifying its body would break a client parsing that token.',
+      why: 'Pre-existing client contract: 503 `rate_limit_unavailable` with a login-specific message. Unifying its body would break a client parsing that token.',
     },
     {
       path: 'server/src/auth/orgs.ts',
@@ -137,7 +137,7 @@ const DOORS = {
     {
       path: 'server/src/index.ts',
       kind: 'http',
-      why: 'The rate-limit middleware answers `Rate-limit service unavailable` with no `message`. Recorded in B2-5b `whatIsNotCovered` entry 4 as deliberately not unified.',
+      why: 'The rate-limit middleware answers `Rate-limit service unavailable` with no `message`.',
     },
   ],
   StaleSyncCellWriteError: [
@@ -154,7 +154,7 @@ const DOORS = {
     {
       path: 'server/src/automergeStorage.ts',
       kind: 'bookkeeping',
-      why: 'G4-16d. The adapter branches on its OWN refusal to keep its unsaved-write bookkeeping honest: a document the fence refuses is no longer this cell’s to make durable, so its unsaved mark and pending ceiling retries are dropped (otherwise eviction would refuse it for the life of the process). The error is rethrown unchanged to the caller; no answer to any client depends on this branch.',
+      why: 'The adapter branches on its OWN refusal to keep its unsaved-write bookkeeping honest: a document the fence refuses is no longer this cell’s to make durable, so its unsaved mark and pending ceiling retries are dropped (otherwise eviction would refuse it for the life of the process). The error is rethrown unchanged to the caller; no answer to any client depends on this branch.',
     },
     {
       path: 'server/src/automergeBackgroundSave.ts',
@@ -169,7 +169,7 @@ const DOORS = {
     {
       path: 'server/src/forkRollback.ts',
       kind: 'swallow',
-      why: 'Task B2-5d. The rollback of a fork the storage fence REFUSED classifies each document `fenceRefused` instead of spending a durable removal pass (3 ranges × attempts per document) on the same refusal and alerting per fork. It answers nothing to a client — the refusal that reached the caller is the one `dependencyOutageResponse` maps; this branch only decides what the cleanup reports.',
+      why: 'The rollback of a fork the storage fence REFUSED classifies each document `fenceRefused` instead of spending a durable removal pass (3 ranges × attempts per document) on the same refusal and alerting per fork. It answers nothing to a client — the refusal that reached the caller is the one `dependencyOutageResponse` maps; this branch only decides what the cleanup reports.',
     },
     {
       path: 'server/src/ai/core/operations.ts',
@@ -186,7 +186,7 @@ const DOORS = {
     {
       path: 'server/src/runtime/dependencyOutageResponse.ts',
       kind: 'http',
-      why: 'THE shared mapping. Task B2-5e: the 503 that replaced the `read model query failed` 500 the untyped pg borrow failure used to get.',
+      why: 'The shared mapping returns 503 when the query cannot borrow a database connection.',
     },
     {
       path: 'server/src/automergeStorage.ts',
@@ -196,7 +196,7 @@ const DOORS = {
     {
       path: 'server/src/automergeStorage.ts',
       kind: 'bookkeeping',
-      why: 'G4-16d. The adapter’s own ceiling retry (`scheduleCeilingRetry`) branches on it: a retry the pool refused backs off without spending an attempt (and without logging `retry_exhausted`). It runs on a timer, outside any request; the original save’s error already reached its caller unchanged.',
+      why: 'The adapter’s own ceiling retry (`scheduleCeilingRetry`) branches on it: a retry the pool refused backs off without spending an attempt (and without logging `retry_exhausted`). It runs on a timer, outside any request; the original save’s error already reached its caller unchanged.',
     },
     {
       path: 'server/src/ai/core/operations.ts',
@@ -257,7 +257,7 @@ for (const [className, allowed] of Object.entries(DOORS)) {
       surprises,
       [],
       `${surprises.join(', ')} branches on ${className} without being on the allowlist in ${rel(fileURLToPath(import.meta.url))}. `
-      + 'A new door means a client\'s answer depends on which route it arrived at — the divergence B2-5b removed. '
+      + 'A new door means a client\'s answer depends on which route it arrived at. '
       + 'Consult `dependencyOutageResponse` instead, or add an entry here saying why this one is different. '
       + 'A throw-site that has STARTED branching must be re-classified deliberately, not by widening this list.',
     )

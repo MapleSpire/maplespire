@@ -165,7 +165,7 @@ The three below reach the load-soak leg only (they are ignored by the others):
                   the gate's SYNC_LOAD_FOLLOW_WRITE_HEAD: writers re-resolve the
                   current object write head every soak cycle
   --ordinary-head-rotation=off|shadow|on
-                  the G4-16b A/B arm (AM_ORDINARY_HEAD_ROTATION on the cells).
+                  the rotation A/B arm (AM_ORDINARY_HEAD_ROTATION on the cells).
                   The runner boots the stack, preselects the two hot
                   workspaces, recreates the three cells with the arm and an
                   allow-list naming exactly those two, and the gate VOIDs the
@@ -179,7 +179,7 @@ The three below reach the load-soak leg only (they are ignored by the others):
   --ordinary-head-max-actors=N, --ordinary-head-max-changes=N
                   the arm's thresholds (server defaults 128 and 512)
   --ordinary-chain-fold=on|off
-                  G4-16b phase 4: AM_ORDINARY_CHAIN_FOLD on the armed cells
+                  AM_ORDINARY_CHAIN_FOLD on the armed cells
                   (default off); on needs --ordinary-head-rotation=on. The gate
                   is told the request, VOIDs a run whose cells parsed another
                   fold or that never folds, and reports the fold's events.
@@ -187,13 +187,13 @@ The three below reach the load-soak leg only (they are ignored by the others):
                   AM_ORDINARY_CHAIN_FOLD_RETAIN_HOURS (server default 168), so a
                   short run reaches the abandon and the row sweep
   --promoted-takeover=on|off
-                  G4-16h: with --posture and --mode=soak, promote a second
+                  with --posture and --mode=soak, promote a second
                   12 000-object partition-zero workspace to summary before the
                   takeover, measure both arms' freshness from the same
                   completedAt, and stop after the failover episode (no soak;
                   a measurement, not a qualification)
   --load-remote=listen --bind=<this host's LAN IPv4>
-                  REMOTE LOAD (G4-16 M1): run the load clients on ANOTHER
+                  REMOTE LOAD: run the load clients on ANOTHER
                   machine. Only the client processes move; the cells, the gate,
                   its criteria, failover, stats sampling and calibration stay
                   here. See "Remote load" below.
@@ -214,17 +214,17 @@ The three below reach the load-soak leg only (they are ignored by the others):
 
 Remote load. On the stack host (PowerShell, from server/):
   $env:SYNC_REMOTE_LOAD_SECRET = '<64 hex chars, same value on both hosts>'
-  node scripts/sync-cell-bench.mjs --leg=load-soak --load-remote=listen --bind=192.168.1.20 <same flags as arm A>
+  node scripts/sync-cell-bench.mjs --leg=load-soak --load-remote=listen --bind=<stack-lan-ip> <same flags as arm A>
 The runner publishes ONE extra port: the router on <bind>:<router port + 5>
 (HTTP and /automerge — all a client needs; PostgreSQL, Redis, the cells and the
 frontend stay on loopback), and the gate listens for the agent on
 <bind>:<router port + 6>; for the load-soak leg those are 3445 and 3446. Both
 bind to that one address, never 0.0.0.0, and a public address is refused.
-Before the first run the OPERATOR adds a firewall rule restricted to the LAN
-(the bench never touches the firewall; it prints this line with its ports):
-  New-NetFirewallRule -DisplayName "MapleSpire remote load (LAN only)" -Direction Inbound -Action Allow -Protocol TCP -LocalAddress 192.168.1.20 -LocalPort 3445,3446 -RemoteAddress 192.168.1.0/24 -Profile Private
+Before the first run the operator can limit inbound traffic to the load host
+(the bench prints a /24 example and leaves firewall changes to the operator).
+  New-NetFirewallRule -DisplayName "MapleSpire remote load (LAN only)" -Direction Inbound -Action Allow -Protocol TCP -LocalAddress <stack-lan-ip> -LocalPort 3445,3446 -RemoteAddress <load-host-lan-ip> -Profile Private
 On the load host, from server/ on the SAME commit after npm ci:
-  SYNC_REMOTE_LOAD_SECRET=<same value> node scripts/sync-cell-remote-load.mjs --connect=192.168.1.20:3446 --once
+  SYNC_REMOTE_LOAD_SECRET=<same value> node scripts/sync-cell-remote-load.mjs --connect=<stack-lan-ip>:3446 --once
 The agent authenticates by HMAC challenge-response (the secret never crosses
 the wire and is never printed), the gate refuses an agent whose load-client
 sources or package versions differ, checks the router is reachable from the

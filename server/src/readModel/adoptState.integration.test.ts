@@ -335,7 +335,7 @@ async function adoptRow(key: WorkspaceKey = WS): Promise<void> {
   })
 }
 
-suite('G4-16f C2 — adopt watermarks and adopt state, writers only (real projector, Repo, PostgreSQL)', () => {
+suite('adopt watermarks and adopt state, writers only (real projector, Repo, PostgreSQL)', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'adopt_state_c2')
     await ensureReadModelSchema(db.pool)
@@ -1599,7 +1599,7 @@ suite('G4-16f C2 — adopt watermarks and adopt state, writers only (real projec
   })
 })
 
-suite('G4-16f — the adopt protocol triggers: statement shapes, the schema lifecycle, and concurrent writers (PostgreSQL)', () => {
+suite('the adopt protocol triggers: statement shapes, the schema lifecycle, and concurrent writers (PostgreSQL)', () => {
   const A: WorkspaceKey = { landscapeId: 'ls-trig-a', versionId: 'v1' }
   const B: WorkspaceKey = { landscapeId: 'ls-trig-b', versionId: 'v1' }
   let tdb: IsolatedSchemaDb
@@ -2152,7 +2152,7 @@ suite('G4-16f — the adopt protocol triggers: statement shapes, the schema life
   }, 60_000)
 })
 
-suite('G4-16f — the fence mark the lock-order check reads: tokens, savepoints, pooled sessions, statement kinds (PostgreSQL)', () => {
+suite('the fence mark the lock-order check reads: tokens, savepoints, pooled sessions, statement kinds (PostgreSQL)', () => {
   let mdb: IsolatedSchemaDb
   /** max 1: every transaction runs on the SAME physical client. */
   let solo: pg.Pool

@@ -432,7 +432,7 @@ async function parkedFixture(res: Resources, log: Log): Promise<Parked> {
 const loadedSince = (log: Log, mark: number) => log.events('read_model.ordinary_fold_arrival_poll_summary')
   .slice(mark).reduce((n, line) => n + Number(line.loaded), 0)
 
-suite('G4-16c — a retired ordinary head through a real destructive GC pass (PostgreSQL)', () => {
+suite('a retired ordinary head through a real destructive GC pass (PostgreSQL)', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'gc_ordinary_heads')
     // PRODUCTION SHAPE, copied from `db.ts`: the claims reference `versions`,

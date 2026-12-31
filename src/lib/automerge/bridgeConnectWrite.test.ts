@@ -341,7 +341,7 @@ describe('connecting two shapes through the real bridge (sharded classic workspa
     },
   ] as const
 
-  it.each(metaCollections)('ModelMeta $field: a deleted id goes, the edited entity keeps a newer client\'s field (V0-08)', async (c) => {
+  it.each(metaCollections)('ModelMeta $field: a deleted id goes, the edited entity keeps a newer client\'s field', async (c) => {
     const ws = await boot()
     ws.modelMeta.change((m: any) => {
       m[c.field].x1 = { ...c.entity('x1'), v2Field: 'kept' }

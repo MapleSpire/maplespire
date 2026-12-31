@@ -339,7 +339,7 @@ const expectedRows = (d: Driven) => [...d.written.values()]
   .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   .map((entity) => shapeOf(entity.id, entity))
 
-suite('ordinary sealed fold products are parked (G4-16f) — real projector, leases, Repo, PostgreSQL', () => {
+suite('ordinary sealed fold products are parked — real projector, leases, Repo, PostgreSQL', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'ordinary_sealed_product_parking')
     await ensureReadModelSchema(db.pool)
@@ -1517,7 +1517,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     'entity-row-lost': 'an extract missing one entity row',
   } as const
   for (const variant of ['compaction-rewrite', 'version-bump', 'entity-row-lost'] as const) {
-    it(`CACHE-R3 (${variant}) (G4-16f C4): ${R3_SUBJECT[variant]} MISSES — read from its document, served the same, not degraded`, async () => {
+    it(`CACHE-R3 (${variant}): ${R3_SUBJECT[variant]} MISSES — read from its document, served the same, not degraded`, async () => {
       const ws = await workspace(storageRepo())
         const residency = new AutomergeResidencyLeases(ws.repo)
       const log = logLines()

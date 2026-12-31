@@ -595,9 +595,7 @@ describe('resolveReadyHandleWithRetry wall-clock budget', () => {
     // the lower bound is 300 minus `SPENT_BUDGET_EPSILON_MS` (2): the code ends
     // the call once less than 2 ms is left, because the clamped window's timer
     // can fire up to 1.354 ms early (measured, see that constant). A `Date.now()`
-    // delta against `>= 300` contradicted that tolerance and failed on a
-    // 2-vCPU runner with "expected 299 to be greater than or equal to 300"
-    // (OlivierAlbertini/dag CI run 42744369929, frontend step).
+    // delta of 299 ms would satisfy the tolerance but fail a strict 300 ms check.
     const startedAt = performance.now()
     try {
       const error = await resolveReadyHandleWithRetry(repo, url, {

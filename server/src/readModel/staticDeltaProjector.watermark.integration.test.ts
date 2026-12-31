@@ -85,7 +85,7 @@ function hookedPool(pool: Pool, hook: (sql: string, proceed: () => Promise<unkno
   return wrap(pool)
 }
 
-describe.skipIf(!CONNECTION)('T-SUM-2 — the static plane writes its arrival certificate inside the publication (real Repo + PostgreSQL)', () => {
+describe.skipIf(!CONNECTION)('the static plane writes its arrival certificate inside the publication (real Repo + PostgreSQL)', () => {
   let database: IsolatedSchemaDb
   let repo: Repo
   let projector: StaticDeltaProjector | undefined
@@ -265,7 +265,7 @@ describe.skipIf(!CONNECTION)('T-SUM-2 — the static plane writes its arrival ce
     try {
       raw = (await database.pool.query<{ seq: string }>(
         `INSERT INTO automerge_storage (key, data) VALUES ($1, $2) RETURNING arrival_seq::text AS seq`,
-        [`${head.documentId}/incremental/t-sum-2-raw`, Buffer.from([0])],
+        [`${head.documentId}/incremental/watermark-raw`, Buffer.from([0])],
       )).rows[0].seq
     } finally {
       release.resolve()
@@ -281,7 +281,7 @@ describe.skipIf(!CONNECTION)('T-SUM-2 — the static plane writes its arrival ce
     await project(database.pool, other)
     expect((await freshness()).status, 'control: that publish completed').toBe('healthy')
     expect(await proven(), 'the raw arrival is still refused').toBe(false)
-    await database.pool.query(`DELETE FROM automerge_storage WHERE key = $1`, [`${head.documentId}/incremental/t-sum-2-raw`])
+    await database.pool.query(`DELETE FROM automerge_storage WHERE key = $1`, [`${head.documentId}/incremental/watermark-raw`])
   })
 
   it('a pass that only ACKNOWLEDGES (ModelMeta, nothing to publish) certifies too, and the root pass stamps the root', async () => {
@@ -331,7 +331,7 @@ describe.skipIf(!CONNECTION)('T-SUM-2 — the static plane writes its arrival ce
       if (sql.includes('INSERT INTO read_model_document_watermarks')) sawCertificate = true
       if (armed && sawCertificate && sql.includes('last_duration_ms = CASE')) {
         armed = false
-        throw new Error('T-SUM-2 injected: the publication fails after its certificate')
+        throw new Error('injected failure after writing the publication certificate')
       }
       return proceed()
     })
@@ -384,7 +384,7 @@ describe.skipIf(!CONNECTION)('T-SUM-2 — the static plane writes its arrival ce
     // A RAW arrival on the never-projected document and a tracked one on the
     // frozen one — nothing projects either…
     await database.pool.query(`INSERT INTO automerge_storage (key, data) VALUES ($1, $2)`,
-      [`${unprojected.documentId}/incremental/t-sum-2-raw`, Buffer.from([0])])
+      [`${unprojected.documentId}/incremental/watermark-raw`, Buffer.from([0])])
     base.change((doc) => { doc.objects.o1.name = 'Unprojected' })
     await repo.flush([base.documentId])
     expect(await proven()).toBe(false)
@@ -395,7 +395,7 @@ describe.skipIf(!CONNECTION)('T-SUM-2 — the static plane writes its arrival ce
     await project(database.pool, head)
     expect((await freshness()).status, 'control: that publish completed').toBe('healthy')
     expect(await proven(), 'the unprojected arrivals are still refused').toBe(false)
-    await database.pool.query(`DELETE FROM automerge_storage WHERE key = $1`, [`${unprojected.documentId}/incremental/t-sum-2-raw`])
+    await database.pool.query(`DELETE FROM automerge_storage WHERE key = $1`, [`${unprojected.documentId}/incremental/watermark-raw`])
     expect(await proven(), 'control: the frozen arrival alone still refuses').toBe(false)
   })
 
@@ -439,7 +439,7 @@ describe.skipIf(!CONNECTION)('T-SUM-2 — the static plane writes its arrival ce
     rename(head, 'Second')
     await repo.flush([head.documentId])
     const target = hookedPool(database.pool, async (sql, proceed) => {
-      if (/^\s*SELECT nextval\('automerge_arrival_seq'\)/.test(sql)) throw new Error('T-SUM-2 injected: no arrival clock')
+      if (/^\s*SELECT nextval\('automerge_arrival_seq'\)/.test(sql)) throw new Error('injected failure reading the arrival clock')
       return proceed()
     })
     projector = new StaticDeltaProjector(repo, target)

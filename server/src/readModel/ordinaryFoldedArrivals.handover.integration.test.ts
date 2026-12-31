@@ -311,7 +311,7 @@ async function fillAndRotate(ws: { repo: Repo; meta: DocHandle<Meta> }, tag: str
 const OLD = { id: 'old-cell', name: 'from the old cell', type: 'system' }
 const NEW = { id: 'new-cell', name: 'from the new cell', type: 'system' }
 
-suite('G4-16d late write across an ownership handover — two cells, one storage, PostgreSQL', () => {
+suite('late write across an ownership handover — two cells, one storage, PostgreSQL', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'ordinary_folded_arrivals_handover')
     await ensureReadModelSchema(db.pool)

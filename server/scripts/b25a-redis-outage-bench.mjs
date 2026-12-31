@@ -65,7 +65,7 @@ function requiredPath(name, fallback) {
  */
 const OUT = requiredPath(
   'B25A_OUT',
-  fileURLToPath(new URL('../../reports/B2-5a-pass4.json', import.meta.url)),
+  fileURLToPath(new URL('../../reports/redis-outage.json', import.meta.url)),
 )
 
 /**
@@ -504,7 +504,7 @@ async function freshOwnedWorkspaces(cookie, wanted, tag) {
     const made = []
     for (let i = 0; i < Math.max(4, (wanted - found.length) * 3); i += 1) {
       const created = await req(`${CELL}/api/landscapes`, {
-        cookie, method: 'POST', body: { name: `B2-5a ${tag} r${round} n${i}` },
+        cookie, method: 'POST', body: { name: `Outage ${tag} r${round} n${i}` },
       })
       const l = created.body?.landscape
       if (l?.id && l?.defaultVersionId) made.push({ landscapeId: l.id, versionId: l.defaultVersionId })
@@ -595,7 +595,7 @@ async function ownedDraft(cookie, w, label, firstDraftId) {
       return { draftId, rounds: round, minted, waitedMs: Date.now() - startedAt }
     }
     log(`  [${label}] draft ${draftId} is ${route ?? 'unleased'} on this cell (round ${round}); minting another`)
-    const created = await aiTool(cookie, w, 'create_draft', { label: `B2-5d ${label} r${round + 1}` }, 60_000)
+    const created = await aiTool(cookie, w, 'create_draft', { label: `Bootstrap ${label} r${round + 1}` }, 60_000)
     draftId = created.body?.result?.draft?.id ?? null
     minted += 1
     if (!draftId) throw new Error(`${label}: AI create_draft (round ${round + 1}) failed (HTTP ${created.status}): ${JSON.stringify(created.body).slice(0, 300)}`)
@@ -631,7 +631,7 @@ async function prepare(family, cookie, w, label) {
   if (family === 'ai-draft-merge' || family === 'ai-draft-merge-content') {
     // The draft is created through the same door it will be merged through,
     // while Redis is alive; the merge is what the arm measures.
-    const created = await aiTool(cookie, w, 'create_draft', { label: `B2-5d ${label}` }, 60_000)
+    const created = await aiTool(cookie, w, 'create_draft', { label: `Bootstrap ${label}` }, 60_000)
     setup.draftId = created.body?.result?.draft?.id ?? null
     if (!setup.draftId) throw new Error(`${label}: AI create_draft failed (HTTP ${created.status}): ${JSON.stringify(created.body).slice(0, 300)}`)
     if (family === 'ai-draft-merge-content') {
@@ -650,7 +650,7 @@ async function prepare(family, cookie, w, label) {
   }
   if (family === 'draft-merge') {
     const created = await req(`${CELL}/api/landscapes/${w.landscapeId}/drafts`,
-      { cookie, method: 'POST', body: { label: `B2-5a ${label}` } })
+      { cookie, method: 'POST', body: { label: `Outage ${label}` } })
     setup.draftId = created.body?.draft?.id ?? null
     if (!setup.draftId) throw new Error(`${label}: draft creation failed (HTTP ${created.status})`)
   }
@@ -675,19 +675,19 @@ async function fire(family, cookie, w, setup) {
   // lease-less cell is the storage fence, or nothing.
   if (family === 'draft-create') {
     return req(`${CELL}/api/landscapes/${w.landscapeId}/drafts`,
-      { cookie, method: 'POST', body: { label: `B2-5d ${setup.label ?? 'draft'}` } })
+      { cookie, method: 'POST', body: { label: `Bootstrap ${setup.label ?? 'draft'}` } })
   }
   if (family === 'version-fork') {
     return req(`${CELL}/api/landscapes/${w.landscapeId}/versions`,
-      { cookie, method: 'POST', body: { label: `B2-5d ${setup.label ?? 'fork'}`, forkFromVersionId: w.versionId } })
+      { cookie, method: 'POST', body: { label: `Bootstrap ${setup.label ?? 'fork'}`, forkFromVersionId: w.versionId } })
   }
   // The AI doors: the same three bootstrap operations, with the bench header
   // removing the router and `placeMergeWrite` from in front of the family.
   if (family === 'ai-draft-create') {
-    return aiTool(cookie, w, 'create_draft', { label: `B2-5d ${setup.label ?? 'draft'}` }, 60_000)
+    return aiTool(cookie, w, 'create_draft', { label: `Bootstrap ${setup.label ?? 'draft'}` }, 60_000)
   }
   if (family === 'ai-version-fork') {
-    return aiTool(cookie, w, 'create_version', { label: `B2-5d ${setup.label ?? 'fork'}`, forkFromVersionId: w.versionId }, 60_000)
+    return aiTool(cookie, w, 'create_version', { label: `Bootstrap ${setup.label ?? 'fork'}`, forkFromVersionId: w.versionId }, 60_000)
   }
   if (family === 'ai-draft-merge' || family === 'ai-draft-merge-content') {
     return aiTool(cookie, w, 'merge_draft', { draftId: setup.draftId, resolutions: {} }, 60_000)
@@ -1220,7 +1220,7 @@ const main = async () => {
       voids,
       outcome: voids.length > 0 ? 'VOID' : problems.length > 0 ? 'FAIL' : 'PASS',
     }
-    log('\n=== BOOTSTRAP FENCE VERDICT (task B2-5d) ===')
+    log('\n=== BOOTSTRAP FENCE VERDICT ===')
     log(`  outcome: ${record.bootstrapFenceVerdict.outcome}`)
     for (const v of voids) log(`  VOID: ${v}`)
     for (const p of problems) log(`  FAIL: ${p}`)

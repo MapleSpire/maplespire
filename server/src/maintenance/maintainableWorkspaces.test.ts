@@ -125,7 +125,7 @@ describe('the maintainable-workspace enumeration', () => {
     )
     const sql = /const MAINTAINABLE_WORKSPACES_SQL =\s*\n?\s*'([^']+)'/.exec(enumeration)?.[1]
     expect(sql, 'the enumeration SQL moved — this assertion no longer reads it').toBeDefined()
-    expect(sql, 'maintenance grew a filter: the two sets may now agree, which is T-21\'s business')
+    expect(sql, 'maintenance now has a filter. Recheck workspace eligibility at boot.')
       .not.toMatch(/\bWHERE\b/i)
   })
 })

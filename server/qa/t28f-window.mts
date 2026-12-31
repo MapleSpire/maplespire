@@ -75,7 +75,7 @@ import { openBootstrapScope } from '../src/bootstrapScope.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
 if (!DATABASE_URL) {
-  console.error('T-28f WINDOW REFUSES: TEST_DATABASE_URL is unset. A run against no database is not a run.')
+  console.error('COMPACTION WINDOW REFUSES: TEST_DATABASE_URL is unset. A run against no database is not a run.')
   process.exit(1)
 }
 const OUTPUT = process.argv[2] ?? null
@@ -113,7 +113,7 @@ const object = (id: string, revision: number) => ({
   id,
   name: `Object ${id} r${revision}`,
   type: 'component',
-  description: `T-28f window fixture, revision ${revision}`,
+  description: `Compaction window fixture, revision ${revision}`,
   technology: 'typescript',
 })
 
@@ -570,8 +570,8 @@ async function main(): Promise<void> {
   console.log(`QARESULT ${JSON.stringify({ test: 't28f-window', pass: failures.length === 0, failures })}`)
   for (const failure of failures) console.error(`  - ${failure}`)
   console.log(failures.length === 0
-    ? 'T-28f WINDOW PASSED.'
-    : `T-28f WINDOW FAILED: ${failures.length} assertion(s)`)
+    ? 'COMPACTION WINDOW PASSED.'
+    : `COMPACTION WINDOW FAILED: ${failures.length} assertion(s)`)
   // THE EXIT CODE IS THE VERDICT, in one expression. An early `process.exit(1)`
   // followed by an unconditional `process.exit(0)` is the same thing on a good
   // day and a caller that can never read the verdict on a bad one — the shape
@@ -580,6 +580,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
-  console.error('T-28f WINDOW ERRORED:', error)
+  console.error('COMPACTION WINDOW ERRORED:', error)
   process.exit(1)
 })

@@ -1143,7 +1143,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
   // lease (an idle eviction free to take the head from under it) and outside
   // the sweep's book (the change-event allowance an earlier witness had).
   for (const mode of ['started', 'armed'] as const) {
-    it(`T-ZEROWM-4 (2): a pass ${mode === 'started' ? 'started' : 'armed (coalescing timer)'} during the SWEEP's own resolve is the relaunch — under the sweep lease, in its book, and not asked again`, async () => {
+    it(`a pass ${mode === 'started' ? 'started' : 'armed (coalescing timer)'} during the SWEEP's own resolve is the relaunch — under the sweep lease, in its book, and not asked again`, async () => {
       let held: { reached: Promise<void>; release: () => void } | undefined
       let starts: number[] = []
       let load: ReturnType<typeof loadStartsAPass> | undefined
@@ -1441,7 +1441,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
   }, 60_000)
 
   for (const mode of ['started', 'armed'] as const) {
-    it(`T-ZEROWM-4 (1): the segment hydration of a retired head whose load ${mode === 'started' ? 'starts' : 'arms'} its pass — that pass runs under the recovery lease, which goes with it`, async () => {
+    it(`the segment hydration of a retired head whose load ${mode === 'started' ? 'starts' : 'arms'} its pass — that pass runs under the recovery lease, which goes with it`, async () => {
       const retiredId = await retiredSegmentOnAFreshBoot()
       let hold = true
       const gate = { reached: deferred(), release: deferred() }

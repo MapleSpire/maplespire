@@ -66,7 +66,7 @@ async function listen(server: Server): Promise<number> {
   return address.port
 }
 
-describe.skipIf(!TEST_DATABASE_URL)('B2-10a — the three AI tool doors reach the owner from the relay (live Postgres, two cells)', () => {
+describe.skipIf(!TEST_DATABASE_URL)('the three AI tool doors reach the owner from the relay (live Postgres, two cells)', () => {
   let db: IsolatedSchemaDb
   let repo: Repo
   let orgId: string
@@ -397,7 +397,7 @@ describe.skipIf(!TEST_DATABASE_URL)('B2-10a — the three AI tool doors reach th
     expect((await db.pool.query('SELECT count(*)::int AS n FROM versions')).rows[0]!.n).toBe(versionsBefore)
   }, 30_000)
 
-  it('an ORDINARY tool is placed too since B2-10d1 — a read sent to the relay is answered by the OWNER', async () => {
+  it('an ORDINARY tool is placed too — a read sent to the relay is answered by the OWNER', async () => {
     // The generic entry places every tool name on the workspace its body
     // names, not just the three bootstrap doors. For a READ that is a hop rather than
     // a correctness fix — reads need no lease — and the reason it is placed

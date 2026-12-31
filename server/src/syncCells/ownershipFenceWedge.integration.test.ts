@@ -317,7 +317,7 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('sync-cell durable/live f
 
     // ---- A2: the same pass that detects the wedge closes it. ----
     const a2 = await driveMutation('A2', [DOCUMENT_ID, 'incremental', 'a2-after-reconcile'])
-    expect(a2, 'the repair did not restore service — B4-3 is inert').toEqual({ permitted: true, reason: null })
+    expect(a2, 'the repair did not restore service').toEqual({ permitted: true, reason: null })
     // The durable row is back at the live token. Not "changed" — EQUAL to the
     // token this cell writes under, which is the only value that unwedges it.
     expect(await durableToken()).toBe(liveToken)
@@ -432,7 +432,7 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('sync-cell durable/live f
     // ADMITTED. Two cells now believe they own this workspace at the same token
     // and both can write; that is the state, and this line is the measurement of
     // it rather than a complaint about it.
-    expect(a4, 'the gate refused a foreign cell at the same token — it now tests cell_id, and B4-8c\'s premise has moved').toEqual({ permitted: true, reason: null })
+    expect(a4, 'the gate refused a foreign cell at the same token — it now tests cell_id').toEqual({ permitted: true, reason: null })
     // Outside the total, in its own field.
     expect(coordinator.snapshot().fenceDivergencesSeen).toBe(0)
     expect(coordinator.snapshot().fenceDivergenceByCause).toEqual({
