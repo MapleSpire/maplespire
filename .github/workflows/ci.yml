@@ -20,10 +20,11 @@ concurrency:
 permissions:
   contents: read
 
+# The public repository never sends PRs or the merge queue to EC2.
 jobs:
   static:
     name: Lint, typecheck, build
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_MACHINE == 'aws' && github.repository == 'MapleSpire/maplespire' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && format('spot-maplespire-{0}-{1}-static', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -87,7 +88,7 @@ jobs:
   # uses only Node and Docker.
   structurizr:
     name: Structurizr reference JSON
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_MACHINE == 'aws' && github.repository == 'MapleSpire/maplespire' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && format('spot-maplespire-{0}-{1}-structurizr', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -112,7 +113,7 @@ jobs:
   # automatically where it is installed.
   security:
     name: Security scans (SCA, SAST, secrets, IaC)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_MACHINE == 'aws' && github.repository == 'MapleSpire/maplespire' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && format('spot-maplespire-{0}-{1}-security', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       # Full history: gitleaks scans commits, not just the tip.
@@ -163,7 +164,7 @@ jobs:
   # `Tests (Postgres + Redis)` job below reads them all at once.
   test:
     name: Tests (${{ matrix.label }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_MACHINE == 'aws' && github.repository == 'MapleSpire/maplespire' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && format('spot-maplespire-{0}-{1}-test-{2}', github.run_id, github.run_attempt, strategy.job-index) || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -319,7 +320,12 @@ jobs:
       # `ci-local-parity.test.mjs` requires this step because `ci:local` runs it.
       - name: Install Chromium for the summary e2e
         if: matrix.suite == 'summary-e2e'
-        run: npx playwright install --with-deps chromium
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == "self-hosted" ]]; then
+            npx playwright install chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
 
       - name: Summary visibility e2e (Playwright, two arms, real server)
         if: matrix.suite == 'summary-e2e'
@@ -353,7 +359,7 @@ jobs:
     name: Tests (Postgres + Redis)
     needs: test
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_MACHINE == 'aws' && github.repository == 'MapleSpire/maplespire' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && format('spot-maplespire-{0}-{1}-tests', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 10
 
     # `check-test-skips` decides "this suite was required to run" from

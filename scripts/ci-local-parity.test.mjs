@@ -42,6 +42,21 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const ciLocal = readFileSync(path.join(ROOT, 'scripts', 'ci-local.mjs'), 'utf8')
 const workflow = readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8')
 
+describe('EC2 Spot runner selection', () => {
+  it('restricts Spot to main pushes and manual runs and keeps separate job labels', () => {
+    const condition = "vars.CI_MACHINE == 'aws' && github.repository == 'MapleSpire/maplespire' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
+    const lines = workflow.split('\n').filter(line => line.startsWith('    runs-on: '))
+    const expected = ['static', 'structurizr', 'security', 'test-{2}', 'tests'].map(id => {
+      const index = id === 'test-{2}' ? ', strategy.job-index' : ''
+      const runner = `format('spot-maplespire-{0}-{1}-${id}', github.run_id, github.run_attempt${index})`
+      return `    runs-on: \${{ ${condition} && ${runner} || 'ubuntu-latest' }}`
+    })
+    assert.deepEqual(lines, expected)
+    assert.match(workflow, /^  merge_group:/m)
+    assert.doesNotMatch(workflow, /pull_request_target|id-token: write/)
+  })
+})
+
 describe('ci:local reproduces the runner environment', () => {
   it('read both files, and they are not empty', () => {
     // Neither assertion below can fail on an unreadable file — `readFileSync`
