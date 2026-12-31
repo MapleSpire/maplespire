@@ -7,14 +7,15 @@
 </h1>
 
 <p align="center">
-  <strong>One C4 model for every architecture diagram.</strong><br>
-  Rename a service once. Every diagram that uses it picks up the change.
+  <strong>Open-source C4 modelling in 2D and 3D.</strong><br>
+  Rename a service once and every diagram that uses it picks up the change.
 </p>
 
 <p align="center">
   <a href="https://app.maplespire.ca/"><strong>Try the demo</strong></a> ·
-  <a href="#try-box-office">Sample model</a> ·
-  <a href="#quick-start">Quick start</a>
+  <a href="#try-box-office">Try Box Office</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#compare-diagram-themes">Theme gallery</a>
 </p>
 
 <p align="center">
@@ -22,7 +23,7 @@
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-c4-dark.webp">
     <img src="docs/screenshots/box-office-c4.webp" alt="Ticket sales in the 2D editor. The web shop and mobile app call Booking API, which charges a card through Stripe and writes to Tickets." width="100%">
   </picture>
-  <br><sub>Ticket sales in 2D · C4 Model theme preview · <a href="#compare-diagram-themes">See other themes</a></sub>
+  <br><sub>Ticket sales in 2D · C4 Model theme · Development preview</sub>
 </p>
 
 ## Try Box Office
@@ -35,25 +36,12 @@ that share a single data store.
 2. In the [demo](https://app.maplespire.ca/) or your [local instance](#quick-start), open a diagram and select **Add → Import diagram → JSON model**.
 3. Upload the file, select **Parse & preview**, then **New landscape → Create landscape & import**.
 
-Open **Ticket sales** and select **Flows → Buy a ticket → Play flow**. Step through
-seat selection, payment and ticket creation.
+Open **Ticket sales**. The sample uses **Studio**. To match the screenshots,
+click an empty part of the canvas and choose **Properties → Diagram skin → C4 Model**.
 
-### Follow a sale in 3D
-
-Switch to **3D** and follow the two cables out of **Booking API**.
-**Charges card** leads to Stripe. **Saves tickets** leads to the database.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-c4-overview-dark.webp">
-    <img src="docs/screenshots/box-office-c4-overview.webp" alt="All five objects in the C4 sales diagram, with descriptions and types on their roofs. Web shop and Mobile app connect to Booking API, which calls Stripe and saves tickets in the Tickets data store." width="100%">
-  </picture>
-  <br><sub>C4 Model preview · Names, descriptions and types in the full diagram</sub>
-</p>
-
-Now open **Dependencies** and pick **Tickets**. Both **Booking API** and **Entry API**
-use it. Rename **Tickets** to **Ticket ledger** in one diagram and open **At the door**
-to see the new name there too.
+In **Flows**, select **Buy a ticket** and click **Play flow**. Choose **Next**
+to see **Booking API** charge the card through **Stripe**. Choose **Next** again
+to see where the booking is saved.
 
 <details>
 <summary><strong>See the payment step in the editor</strong></summary>
@@ -67,18 +55,66 @@ to see the new name there too.
 
 </details>
 
+### Follow a sale in 3D
+
+Exit the flow, switch to **3D** and choose **Tilt**. Follow **Saves tickets**
+from **Booking API** to the round **Tickets** database. You can export this
+camera view from **Share → Export → PNG → 3D view**.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-c4-overview-dark.webp">
+    <img src="docs/screenshots/box-office-c4-overview.webp" alt="Ticket sales in 3D. Booking API sits between the two apps on the left and Stripe and the Tickets database on the right." width="100%">
+  </picture>
+  <br><sub>Ticket sales in 3D · C4 Model theme · Exported from the development build</sub>
+</p>
+
+### Find the other service
+
+Open **Dependencies**. In the object selector above the graph, search for
+**Tickets** and select it. Under **Incoming** you’ll see **Booking API** and
+**Entry API**. Open **Model connections** to see what each service does.
+**Booking API** saves the ticket and **Entry API** marks it as used.
+
+Rename **Tickets** to **Ticket ledger** in **Ticket sales**, then open **At the door**.
+The new name appears there too.
+
+### Choose how much detail to show
+
+In **Diagram settings**, turn on **2D details on hover**. Hover over **Booking API**
+to see its technology, **Node.js**. Hover over the line to **Stripe** to read
+**Charges card**. Connections with a protocol keep it visible.
+
+For a handout, open **Share → Export** and choose **SVG** or **PNG** in 2D.
+Pick **Detailed** to include the connection labels or **Compact** to keep just
+the protocols. The export setting leaves the diagram unchanged.
+
+<details>
+<summary><strong>Preview the new hover card in 2D and 3D</strong></summary>
+
+In the development build, **Details on hover** works in both views. The card
+appears below the toolbar.
+
+<picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-c4-hover-dark.webp"> <img src="docs/screenshots/box-office-c4-hover.webp" alt="In 2D, the hover card for Booking API shows Node.js and the description Ticket sales." width="100%"> </picture>
+<picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-c4-hover-3d-dark.webp"> <img src="docs/screenshots/box-office-c4-hover-3d.webp" alt="In 3D, hovering over Booking API shows its details below the toolbar." width="100%"> </picture>
+
+</details>
+
 [Watch the 2½-minute tour](https://www.youtube.com/watch?v=ZCAHP50Zly8) with audio
 and captions in 11 languages, or explore the [MapleSpire channel](https://www.youtube.com/@MapleSpire).
 
 ## Compare diagram themes
 
-Switch themes and keep the same five objects and four connections.
-Here’s **Ticket sales** in 2D and 3D with three more themes.
+Choose a **Diagram skin** in **Properties**, then switch between **2D** and
+**3D**. Each row shows the same five objects and four connections in
+**Ticket sales**. These previews come from the development build.
 
-| Studio | Sketch | 8-Bit Retro |
-| :---: | :---: | :---: |
-| <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-studio-2d-dark.webp"> <img src="docs/screenshots/box-office-studio-2d.webp" alt="Ticket sales in 2D with the Studio theme." width="100%"> </picture> | <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-sketch-2d-dark.webp"> <img src="docs/screenshots/box-office-sketch-2d.webp" alt="Ticket sales in 2D with the Sketch theme." width="100%"> </picture> | <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-retro-2d-dark.webp"> <img src="docs/screenshots/box-office-retro-2d.webp" alt="Ticket sales in 2D with the 8-Bit Retro theme." width="100%"> </picture> |
-| <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-studio-3d-dark.webp"> <img src="docs/screenshots/box-office-studio-3d.webp" alt="Ticket sales in 3D with the Studio theme." width="100%"> </picture> | <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-sketch-3d-dark.webp"> <img src="docs/screenshots/box-office-sketch-3d.webp" alt="Ticket sales in 3D with the Sketch theme." width="100%"> </picture> | <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-retro-3d-dark.webp"> <img src="docs/screenshots/box-office-retro-3d.webp" alt="Ticket sales in 3D with the 8-Bit Retro theme." width="100%"> </picture> |
+| 2D editor | 3D export |
+| :---: | :---: |
+| **Studio**<br><picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-studio-2d-dark.webp"> <img src="docs/screenshots/box-office-studio-2d.webp" alt="Ticket sales in the 2D editor with the Studio theme." width="100%"> </picture> | **Studio**<br><picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-studio-3d-dark.webp"> <img src="docs/screenshots/box-office-studio-3d.webp" alt="Ticket sales in 3D with the Studio theme." width="100%"> </picture> |
+| **Neon City**<br><picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-neon-2d-dark.webp"> <img src="docs/screenshots/box-office-neon-2d.webp" alt="Ticket sales in the 2D editor with the Neon City theme." width="100%"> </picture> | **Neon City**<br><picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-neon-3d-dark.webp"> <img src="docs/screenshots/box-office-neon-3d.webp" alt="Ticket sales in 3D with the Neon City theme." width="100%"> </picture> |
+| **Sketch**<br><picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-sketch-2d-dark.webp"> <img src="docs/screenshots/box-office-sketch-2d.webp" alt="Ticket sales in the 2D editor with the Sketch theme." width="100%"> </picture> | **Sketch**<br><picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-sketch-3d-dark.webp"> <img src="docs/screenshots/box-office-sketch-3d.webp" alt="Ticket sales in 3D with the Sketch theme." width="100%"> </picture> |
+| **8-Bit Retro**<br><picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-retro-2d-dark.webp"> <img src="docs/screenshots/box-office-retro-2d.webp" alt="Ticket sales in the 2D editor with the 8-Bit Retro theme." width="100%"> </picture> | **8-Bit Retro**<br><picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-retro-3d-dark.webp"> <img src="docs/screenshots/box-office-retro-3d.webp" alt="Ticket sales in 3D with the 8-Bit Retro theme." width="100%"> </picture> |
 
 [Create your own theme](docs/creating-theme-plugins.md) with the Theme SDK.
 
@@ -107,7 +143,11 @@ Structurizr DSL and JSON, and Mermaid.
 
 **Team settings.** Manage organisations, teams, roles, tags and a shared technology
 catalogue. Configure [Google or Microsoft Entra ID sign-in](docs/auth-setup.md).
-The interface is available in English and French.
+
+**Interface languages.** Use the globe on the sign-in page or **Language** in
+your account menu to switch [languages](src/lib/i18n/languages.ts). The 11 options are
+English, French, Spanish, Portuguese, Italian, German, Simplified Chinese,
+Japanese, Korean, Hindi and Arabic.
 
 ## Quick start
 
@@ -134,8 +174,8 @@ The [setup guide](docs/getting-started.md) covers settings, updates and troubles
 <summary><strong>Develop locally with hot reload</strong></summary>
 
 ```bash
-npm install
-cd server && npm install && cd ..
+npm ci
+npm --prefix server ci
 npm run dev:local
 ```
 
@@ -148,7 +188,7 @@ See [Running locally](docs/running-locally.md).
 
 The [React client](src/) keeps local data in IndexedDB. The [Node server](server/)
 syncs Automerge documents over WebSockets and serves queries over HTTP.
-PostgreSQL stores the authoritative documents and a read model that can be rebuilt from them.
+PostgreSQL stores Automerge documents and serves indexed queries across the model.
 
 [2D canvas](src/canvas/) · [3D renderer](src/canvas3d/) · [Automatic layout](src/lib/layout/) · [Theme SDK](docs/creating-theme-plugins.md) · [Architecture and configuration](docs/architecture-and-configuration.md)
 
@@ -230,6 +270,11 @@ dépendances d’un service dans tout le modèle.
 Importez [la billetterie Box Office](docs/examples/box-office.json) au format JSON.
 Suivez l’achat d’un billet, puis renommez la base **Tickets** et ouvrez
 **At the door** pour retrouver son nouveau nom au contrôle des entrées.
+
+L’interface propose [11 langues](src/lib/i18n/languages.ts). Dans **Propriétés**,
+changez le **Thème du diagramme** ou activez les détails au survol en 2D.
+Pour exporter le diagramme en SVG ou en PNG 2D, choisissez **Détaillé**
+ou **Allégé**. [Comparez les thèmes en 2D et en 3D](#compare-diagram-themes).
 
 Vous pouvez travailler hors ligne, fusionner des brouillons, lier vos décisions
 aux services concernés et [synchroniser des fichiers Structurizr DSL avec Bitbucket Cloud](docs/structurizr-git-sync.md).
